@@ -4,7 +4,7 @@ import MetaTrader5 as mt5
 
 # --- CONFIGURATION & CREDENTIALS ---
 ACCOUNT_ID = 5957112  # Your Headway Login Number
-PASSWORD = "#Famsi..." # Your Trader Password
+PASSWORD = "#Famsidd7" # Your Trader Password
 SERVER = "Headway-Demo"  # Or "Headway-Real"
 
 # --- INPUT PARAMETERS (Mapped from MQL5 Inputs) ---
