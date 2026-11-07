@@ -6,9 +6,6 @@ from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
-git add app.py
-git commit -m "Fix variable fallbacks"
-git push origin main
 DB_FILE = "ea_intelligence.json"
 ALLOWED_SYMBOLS = {"XAUUSD", "GBPUSD", "EURUSD", "AUDUSD"}
 SESSION_START = time(8, 0)
