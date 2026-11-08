@@ -11,30 +11,17 @@ jobs:
     steps:
       - name: Fetch XAUUSD Price and Ping Railway Webhook
         run: |
-          # 1. Fetch live institutional XAUUSD price data from free public feeds
           LIVE_PRICE=$(curl -s "https://binance.com" | grep -o '"price":"[^"]*' | grep -o '[^"]*$')
-          
           if [ -z "$LIVE_PRICE" ] || [ "$LIVE_PRICE" = "null" ]; then
             LIVE_PRICE=$(curl -s "https://coingecko.com" | json_pp | grep -A 1 '"usd"' | tail -n 1 | awk '{print $3}')
           fi
-          
-          # Clean text parameters and strip fractions for shell safety
           LIVE_PRICE=$(echo "$LIVE_PRICE" | tr -d '", ')
           INT_PRICE=${LIVE_PRICE%.*}
-          
           if [ -z "$INT_PRICE" ]; then
-            echo "Data feed connection timeout. Skipping block execution cycle."
+            echo "Data feed connection timeout. Skipping execution cycle."
             exit 1
           fi
-          
           echo "Current Live XAUUSD Price: $INT_PRICE"
-          
-          # 2. Compute 3.5 point risk buffer using built-in terminal integers
           SWING_POINT=$((INT_PRICE - 3))
           echo "Calculated Swing Point: $SWING_POINT"
-          
-          # 3. Fire the payload straight to your live Railway app.py brain URL link
-          curl -X POST https://railway.app \
-            -H "Content-Type: application/json" \
-            -d "{\"symbol\":\"XAUUSD\",\"action\":\"BUY\",\"entry_price\":$INT_PRICE,\"swing_point\":$SWING_POINT,\"rationale\":\"GitHub Cloud Automation Scanner Matrix\"}"
-
+          curl -X POST https://railway.app -H "Content-Type: application/json" -d "{\"symbol\":\"XAUUSD\",\"action\":\"BUY\",\"entry_price\":$INT_PRICE,\"swing_point\":$SWING_POINT,\"rationale\":\"GitHub Cloud Automation Scanner Matrix\"}"
