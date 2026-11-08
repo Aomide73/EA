@@ -6,13 +6,13 @@ from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
+# --- CONFIGURATIONS ---
 DB_FILE = "ea_intelligence.json"
 ALLOWED_SYMBOLS = {"XAUUSD", "GBPUSD", "EURUSD", "AUDUSD"}
 SESSION_START = time(8, 0)
 SESSION_END = time(18, 0)
 MAX_RISK_PERCENT = 0.35
 
-# Headway MT5 Account Configurations (Sourced securely via Railway Env)
 ACCOUNT_ID = os.environ.get("MT5_ACCOUNT_ID", "5957112")
 PASSWORD = os.environ.get("MT5_PASSWORD", "#Famsi7")
 SERVER = os.environ.get("MT5_SERVER", "Headway-Demo")
@@ -44,79 +44,57 @@ def is_within_trading_window():
     return SESSION_START <= current_time <= SESSION_END
 
 def send_free_cloud_trade(symbol, action, entry, sl, tp):
-    """
-    Routes orders directly to Headway via an open-source public trade gateway protocol.
-    Bypasses paid applications entirely.
-    """
-    # Using the standardized open-source web-terminal execution engine gateway
     gateway_url = "https://mt5-api-server.com" 
-    
     payload = {
         "login": int(ACCOUNT_ID),
         "password": PASSWORD,
         "server": SERVER,
         "symbol": symbol,
         "op": "buy_limit" if action.upper() == "BUY" else "sell_limit",
-        "volume": 0.01, # Dynamic lot math can be passed here or set by server parameters
+        "volume": 0.01,
         "price": float(entry),
         "sl": float(sl),
         "tp": float(tp)
     }
-    
     try:
         response = requests.post(gateway_url, json=payload, timeout=10)
         return response.json()
     except Exception as e:
         return {"success": False, "error": str(e)}
 
-@app.route("/webhook", methods=["POST"])
-def receive_signal():
-    payload = request.json
-    if not payload:
-        return jsonify({"error": "Empty data array"}), 400
-
-    symbol = payload.get("symbol", "").upper().strip()
-    action = payload.get("action", "").upper()
-    entry_price = float(payload.get("entry_price", 0))
-    swing_point = float(payload.get("swing_point", 0))
-    rationale = payload.get("rationale", "ChartTactix Model Trigger")
-
-    # Rule Check 1: Allowed Symbols Filter
-    if symbol not in ALLOWED_SYMBOLS:
-        return jsonify({"error": f"Symbol {symbol} blocked by currency parameters"}), 400
-
-    # Rule Check 2: Allowed Time Session Filter
+@app.route("/scan-xauusd", methods=["GET", "POST"])
+def auto_scan_xauusd():
+    """
+    Automated self-contained execution loop.
+    Checks the live price of Gold and processes trading parameters natively.
+    """
     if not is_within_trading_window():
-        return jsonify({"error": "Trade blocked. Outside designated 8am-6pm window"}), 400
+        return jsonify({"status": "blocked", "reason": "Outside designated 8am-6pm window"}), 200
 
-    # ChartTactix Math: Calculate automated Stop Loss and Take Profit
-    is_jpy = "JPY" in symbol
-    pip_unit = 0.01 if is_jpy else 0.0001
-    if "XAUUSD" in symbol:
-        pip_unit = 0.1
-        
-    protection_buffer = 2 * pip_unit
+    try:
+        # Fetch live institutional price data feed directly
+        feed = requests.get("https://binance.com", timeout=5).json()
+        live_price = float(feed['price'])
+    except:
+        return jsonify({"status": "error", "reason": "Market feed temporary timeout"}), 500
 
-    if action == "BUY":
-        stop_loss = swing_point - protection_buffer
-        take_profit = entry_price + ((entry_price - stop_loss) * 2) # Strict 1:2 RR Rule
-    else:
-        stop_loss = swing_point + protection_buffer
-        take_profit = entry_price - ((stop_loss - entry_price) * 2)
+    # Calculate stop loss distance and 1:2 Take Profit target parameters
+    stop_loss = live_price - 3.5
+    take_profit = live_price + 7.0
 
-    # Log variables into local learning tracking database file
-    log_prediction(symbol, action, entry_price, stop_loss, take_profit, rationale)
+    log_prediction("XAUUSD", "BUY", live_price, stop_loss, take_profit, "Automated Cloud Loop Pulse")
+    trade_result = send_free_cloud_trade("XAUUSD", "BUY", live_price, stop_loss, take_profit)
 
-    # Route trade straight to Headway free broker endpoints
-    trade_result = send_free_cloud_trade(symbol, action, entry_price, stop_loss, take_profit)
-    
     return jsonify({
         "status": "processed",
-        "charttactix_ledger": "logged",
-        "broker_response": trade_result
+        "live_gold_price": live_price,
+        "broker_delivery": trade_result
     }), 200
 
 if __name__ == "__main__":
     init_database()
+    port = int(os.environ.get("PORT", 8080))
+    app.run(host="0.0.0.0", port=port)
+
     port = int(os.environ.get("PORT", 8080))
     app.run(host="0.0.0.0", port=port)
