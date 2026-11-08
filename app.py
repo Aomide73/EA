@@ -65,11 +65,11 @@ def send_free_cloud_trade(symbol, action, entry, sl, tp):
 @app.route("/scan-xauusd", methods=["GET", "POST"])
 def auto_scan_xauusd():
     """
-    Automated self-contained execution loop.
-    Checks the live price of Gold and processes trading parameters natively.
+    Automated self-contained execution loop triggered directly by Railway Cron.
     """
     if not is_within_trading_window():
-        return jsonify({"status": "blocked", "reason": "Outside designated 8am-6pm window"}), 200
+        print("Outside designated 8am-6pm window. Capital protection rule active.")
+        return jsonify({"status": "blocked", "reason": "Outside trading window"}), 200
 
     try:
         # Fetch live institutional price data feed directly
@@ -93,8 +93,5 @@ def auto_scan_xauusd():
 
 if __name__ == "__main__":
     init_database()
-    port = int(os.environ.get("PORT", 8080))
-    app.run(host="0.0.0.0", port=port)
-
     port = int(os.environ.get("PORT", 8080))
     app.run(host="0.0.0.0", port=port)
