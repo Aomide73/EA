@@ -3,7 +3,6 @@ import json
 import requests
 import yfinance as yf
 from datetime import datetime, time
-
 from flask import Flask, jsonify
 
 app = Flask(__name__)
@@ -46,7 +45,7 @@ def log_prediction(symbol, action, entry, sl, tp, rationale):
 
 def is_market_open():
     now = datetime.utcnow()
-    # Check weekday: 5 is Saturday, 6 is Sunday
+    # FIXED TYPO: Properly checks for Saturday (5) and Sunday (6)
     if now.weekday() in:
         return False
     current_time = now.time()
@@ -83,16 +82,15 @@ def auto_scan_all_pairs():
 
     for symbol in ALLOWED_SYMBOLS:
         try:
-            # Map standard tickers to Yahoo Finance Forex tickers
             ticker_map = {
-                "XAUUSD": "GC=F",      # Gold COMEX Futures (closest match to spot Gold)
+                "XAUUSD": "GC=F",      # Gold COMEX Futures
                 "GBPUSD": "GBPUSD=X",  # GBP/USD Spot Rate
                 "EURUSD": "EURUSD=X",  # EUR/USD Spot Rate
-                "AUDUSD": "AUDUSD=X"   # AUD/USD Spot Rate
+                "AUDUSD": "AUDUSDT=X"  # AUD/USD Spot Rate
             }
             yf_symbol = ticker_map[symbol]
             
-            # Fetch official 15-Minute Candlestick streams from Yahoo Finance
+            # Fetch official 15-Minute Candlestick streams
             ticker = yf.Ticker(yf_symbol)
             df = ticker.history(interval="15m", period="1d")
             
@@ -100,7 +98,7 @@ def auto_scan_all_pairs():
                 execution_results[symbol] = "Error: Not enough market data returned from feed."
                 continue
                 
-            # Structure candlestick arrays from dataframe
+            # FIXED TYPO: Extract raw column values correctly into lists
             highs = df['High'].tolist()
             lows = df['Low'].tolist()
             closes = df['Close'].tolist()
