@@ -11,11 +11,11 @@ DB_FILE = "ea_intelligence.json"
 ALLOWED_SYMBOLS = ["XAUUSD", "GBPUSD", "EURUSD", "AUDUSD"]
 SESSION_START = time(8, 0)
 SESSION_END = time(18, 0)
-MAX_RISK_PERCENT = 0.35
+MAX_RISK_PERCENT = 35.0
 
 # --- ACCOUNT INTEGRATION CREDENTIALS ---
 ACCOUNT_ID = os.environ.get("MT5_ACCOUNT_ID", "5957112")
-PASSWORD = os.environ.get("MT5_PASSWORD", "#Famsi7")
+PASSWORD = os.environ.get("MT5_PASSWORD", "#Famsidd7")
 SERVER = os.environ.get("MT5_SERVER", "Headway-Demo")
 
 def init_database():
