@@ -2,7 +2,8 @@
   "$schema": "https://railway.app",
   "cron": {
     "schedule": "*/15 * * * *",
-    "command": "python -c \"import os, requests; port=os.environ.get('PORT', '8080'); print(requests.post(f'http://127.0.0.1:{port}/scan-all-pairs', timeout=30).json())\""
+    "command": "python -c \"from app import app; client = app.test_client(); response = client.post('/scan-all-pairs'); print(response.get_json())\""
   }
 }
+
 
