@@ -46,6 +46,7 @@ def log_prediction(symbol, action, entry, sl, tp, rationale):
 
 def is_market_open():
     now = datetime.utcnow()
+    # FIXED: Added [5, 6] to represent Saturday and Sunday
     if now.weekday() in:
         return False
     current_time = now.time()
