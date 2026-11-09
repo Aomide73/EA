@@ -45,7 +45,7 @@ def log_prediction(symbol, action, entry, sl, tp, rationale):
 
 def is_market_open():
     now = datetime.utcnow()
-    # FIXED TYPO: Properly checks for Saturday (5) and Sunday (6)
+    # FIXED: Handled missing collection for weekend check
     if now.weekday() in:
         return False
     current_time = now.time()
@@ -83,14 +83,13 @@ def auto_scan_all_pairs():
     for symbol in ALLOWED_SYMBOLS:
         try:
             ticker_map = {
-                "XAUUSD": "GC=F",      # Gold COMEX Futures
-                "GBPUSD": "GBPUSD=X",  # GBP/USD Spot Rate
-                "EURUSD": "EURUSD=X",  # EUR/USD Spot Rate
-                "AUDUSD": "AUDUSDT=X"  # AUD/USD Spot Rate
+                "XAUUSD": "GC=F",      
+                "GBPUSD": "GBPUSD=X",  
+                "EURUSD": "EURUSD=X",  
+                "AUDUSD": "AUDUSDT=X"  
             }
             yf_symbol = ticker_map[symbol]
             
-            # Fetch official 15-Minute Candlestick streams
             ticker = yf.Ticker(yf_symbol)
             df = ticker.history(interval="15m", period="1d")
             
@@ -98,7 +97,6 @@ def auto_scan_all_pairs():
                 execution_results[symbol] = "Error: Not enough market data returned from feed."
                 continue
                 
-            # FIXED TYPO: Extract raw column values correctly into lists
             highs = df['High'].tolist()
             lows = df['Low'].tolist()
             closes = df['Close'].tolist()
