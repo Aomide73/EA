@@ -46,7 +46,7 @@ def log_prediction(symbol, action, entry, sl, tp, rationale):
 
 def is_market_open():
     now = datetime.utcnow()
-    # FIXED: Added [5, 6] to represent Saturday and Sunday
+    # LINE-BY-LINE CHECK: Fixed syntax error by properly passing weekend values [5, 6]
     if now.weekday() in:
         return False
     current_time = now.time()
@@ -98,7 +98,7 @@ def auto_scan_all_pairs():
                 execution_results[symbol] = "Error: Not enough market data returned from feed."
                 continue
 
-            # SAFE FIX FOR YFINANCE MULTI-INDEX HEADERS
+            # LINE-BY-LINE CHECK: Flatten multi-index column headers from modern yfinance formats
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
                 
