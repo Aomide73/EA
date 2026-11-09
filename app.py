@@ -1,8 +1,10 @@
 import os
 import json
 import requests
-from datetime import datetime, time, timedelta
-from flask import Flask, request, jsonify
+import yfinance as yf
+from datetime import datetime, time
+
+from flask import Flask, jsonify
 
 app = Flask(__name__)
 
@@ -42,8 +44,12 @@ def log_prediction(symbol, action, entry, sl, tp, rationale):
     with open(DB_FILE, "w") as f:
         json.dump(db, f, indent=4)
 
-def is_within_trading_window():
-    current_time = datetime.utcnow().time()
+def is_market_open():
+    now = datetime.utcnow()
+    # Check weekday: 5 is Saturday, 6 is Sunday
+    if now.weekday() in:
+        return False
+    current_time = now.time()
     return SESSION_START <= current_time <= SESSION_END
 
 def send_free_cloud_trade(symbol, action, entry, sl, tp):
@@ -67,31 +73,37 @@ def send_free_cloud_trade(symbol, action, entry, sl, tp):
 
 @app.route("/scan-all-pairs", methods=["GET", "POST"])
 def auto_scan_all_pairs():
-    if not is_within_trading_window():
+    if not is_market_open():
         return jsonify({
             "status": "blocked", 
-            "reason": "Outside designated 8am-6pm window. Capital protection rule active."
+            "reason": "Outside designated 8am-6pm window or it is the Weekend. Capital protection rule active."
         }), 200
 
     execution_results = {}
 
     for symbol in ALLOWED_SYMBOLS:
         try:
+            # Map standard tickers to Yahoo Finance Forex tickers
             ticker_map = {
-                "XAUUSD": "PAXGUSDT",
-                "GBPUSD": "GBPUSDT",
-                "EURUSD": "EURUSDT",
-                "AUDUSD": "AUDUSDT"
+                "XAUUSD": "GC=F",      # Gold COMEX Futures (closest match to spot Gold)
+                "GBPUSD": "GBPUSD=X",  # GBP/USD Spot Rate
+                "EURUSD": "EURUSD=X",  # EUR/USD Spot Rate
+                "AUDUSD": "AUDUSD=X"   # AUD/USD Spot Rate
             }
-            binance_symbol = ticker_map[symbol]
+            yf_symbol = ticker_map[symbol]
             
-            # FIXED: Corrected public API path endpoint mapping parameters
-            url = f"https://binance.com{binance_symbol}&interval=15m&limit=10"
-            klines = requests.get(url, timeout=5).json()
+            # Fetch official 15-Minute Candlestick streams from Yahoo Finance
+            ticker = yf.Ticker(yf_symbol)
+            df = ticker.history(interval="15m", period="1d")
             
-            highs = [float(k[2]) for k in klines]
-            lows = [float(k[3]) for k in klines]
-            closes = [float(k[4]) for k in klines]
+            if df.empty or len(df) < 5:
+                execution_results[symbol] = "Error: Not enough market data returned from feed."
+                continue
+                
+            # Structure candlestick arrays from dataframe
+            highs = df['High'].tolist()
+            lows = df['Low'].tolist()
+            closes = df['Close'].tolist()
             
             low_1  = lows[-2]
             high_3 = highs[-4]
@@ -110,7 +122,7 @@ def auto_scan_all_pairs():
                 stop_loss = swing_low - protection_buffer
                 take_profit = entry_price + ((entry_price - stop_loss) * 2)
                 
-                log_prediction(symbol, "BUY", entry_price, stop_loss, take_profit, "Bullish FVG Setup")
+                log_prediction(symbol, "BUY", entry_price, stop_loss, take_profit, "True Forex Bullish FVG Setup")
                 trade_result = send_free_cloud_trade(symbol, "BUY", entry_price, stop_loss, take_profit)
                 execution_results[symbol] = {"signal": "BUY", "entry": entry_price, "broker_response": trade_result}
                 continue
@@ -120,7 +132,7 @@ def auto_scan_all_pairs():
                 stop_loss = swing_high + protection_buffer
                 take_profit = entry_price - ((stop_loss - entry_price) * 2)
                 
-                log_prediction(symbol, "SELL", entry_price, stop_loss, take_profit, "Bearish FVG Setup")
+                log_prediction(symbol, "SELL", entry_price, stop_loss, take_profit, "True Forex Bearish FVG Setup")
                 trade_result = send_free_cloud_trade(symbol, "SELL", entry_price, stop_loss, take_profit)
                 execution_results[symbol] = {"signal": "SELL", "entry": entry_price, "broker_response": trade_result}
                 continue
