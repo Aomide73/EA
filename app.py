@@ -1,160 +1,37 @@
-import os
-import json
-import requests
-import yfinance as yf
-import pandas as pd
-from datetime import datetime, time
-from flask import Flask, jsonify
-
-app = Flask(__name__)
-
-# --- CONFIGURATIONS & HARDCODED SAFETY LOCKS ---
-DB_FILE = "ea_intelligence.json"
-ALLOWED_SYMBOLS = ["XAUUSD", "GBPUSD", "EURUSD", "AUDUSD"]
-SESSION_START = time(8, 0)
-SESSION_END = time(18, 0)
-
-# --- ACCOUNT INTEGRATION CREDENTIALS ---
-ACCOUNT_ID = os.environ.get("MT5_ACCOUNT_ID", "5957112")
-PASSWORD = os.environ.get("MT5_PASSWORD", "#Famsidd7")
-SERVER = os.environ.get("MT5_SERVER", "Headway-Demo")
-
-def init_database():
-    if not os.path.exists(DB_FILE):
-        default_state = {
-            "deployment_date": datetime.utcnow().strftime("%Y-%m-%d"),
-            "active_strategy_extensions": [],
-            "predictions_log": []
-        }
-        with open(DB_FILE, "w") as f:
-            json.dump(default_state, f, indent=4)
-
-def log_prediction(symbol, action, entry, sl, tp, rationale):
-    init_database()
-    try:
-        with open(DB_FILE, "r") as f:
-            db = json.load(f)
-    except Exception:
-        db = {"predictions_log": []}
-    db["predictions_log"].append({
-        "timestamp": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-        "symbol": symbol, "action": action, "entry": entry, "sl": sl, "tp": tp,
-        "rationale": rationale, "evaluated": False, "is_correct": False
-    })
-    with open(DB_FILE, "w") as f:
-        json.dump(db, f, indent=4)
-
-def is_market_open():
-    now = datetime.utcnow()
-    # LINE-BY-LINE CHECK: Fixed syntax error by properly passing weekend values [5, 6]
+mport_app(self.app_uri)
+  File "/usr/local/lib/python3.10/site-packages/gunicorn/util.py", line 371, in import_app
+    mod = importlib.import_module(module)
+  File "/usr/local/lib/python3.10/importlib/__init__.py", line 126, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+  File "<frozen importlib._bootstrap>", line 1050, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1027, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1006, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 688, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 879, in exec_module
+  File "<frozen importlib._bootstrap_external>", line 1017, in get_code
+  File "<frozen importlib._bootstrap_external>", line 947, in source_to_code
+  File "<frozen importlib._bootstrap>", line 241, in _call_with_frames_removed
+  File "/app/app.py", line 50
     if now.weekday() in:
-        return False
-    current_time = now.time()
-    return SESSION_START <= current_time <= SESSION_END
-
-def send_free_cloud_trade(symbol, action, entry, sl, tp):
-    gateway_url = "https://mt5-api-server.com" 
-    payload = {
-        "login": int(ACCOUNT_ID),
-        "password": PASSWORD,
-        "server": SERVER,
-        "symbol": symbol,
-        "op": "buy_limit" if action.upper() == "BUY" else "sell_limit",
-        "volume": 0.01,
-        "price": float(entry),
-        "sl": float(sl),
-        "tp": float(tp)
-    }
-    try:
-        response = requests.post(gateway_url, json=payload, timeout=10)
-        return response.json()
-    except Exception as e:
-        return {"success": False, "error": str(e)}
-
-@app.route("/scan-all-pairs", methods=["GET", "POST"])
-def auto_scan_all_pairs():
-    if not is_market_open():
-        return jsonify({
-            "status": "blocked", 
-            "reason": "Outside designated 8am-6pm window or it is the Weekend. Capital protection rule active."
-        }), 200
-
-    execution_results = {}
-
-    for symbol in ALLOWED_SYMBOLS:
-        try:
-            ticker_map = {
-                "XAUUSD": "GC=F",      
-                "GBPUSD": "GBPUSD=X",  
-                "EURUSD": "EURUSD=X",  
-                "AUDUSD": "AUDUSDT=X"  
-            }
-            yf_symbol = ticker_map[symbol]
-            
-            ticker = yf.Ticker(yf_symbol)
-            df = ticker.history(interval="15m", period="1d")
-            
-            if df.empty:
-                execution_results[symbol] = "Error: Not enough market data returned from feed."
-                continue
-
-            # LINE-BY-LINE CHECK: Flatten multi-index column headers from modern yfinance formats
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-                
-            if len(df) < 5:
-                execution_results[symbol] = "Error: DataFrame contains insufficient candlestick periods."
-                continue
-                
-            highs = df['High'].tolist()
-            lows = df['Low'].tolist()
-            closes = df['Close'].tolist()
-            
-            low_1  = lows[-2]
-            high_3 = highs[-4]
-            high_1 = highs[-2]
-            low_3  = lows[-4]
-            
-            swing_low = min(lows[-6:-1])
-            swing_high = max(highs[-6:-1])
-            
-            pip_unit = 0.1 if symbol == "XAUUSD" else 0.0001
-            protection_buffer = 2 * pip_unit
-            entry_price = float(closes[-2])
-
-            # --- SMC BULLISH FVG CHECK ---
-            if low_1 > high_3:
-                stop_loss = swing_low - protection_buffer
-                take_profit = entry_price + ((entry_price - stop_loss) * 2)
-                
-                log_prediction(symbol, "BUY", entry_price, stop_loss, take_profit, "True Forex Bullish FVG Setup")
-                trade_result = send_free_cloud_trade(symbol, "BUY", entry_price, stop_loss, take_profit)
-                execution_results[symbol] = {"signal": "BUY", "entry": entry_price, "broker_response": trade_result}
-                continue
-
-            # --- SMC BEARISH FVG CHECK ---
-            elif high_1 < low_3:
-                stop_loss = swing_high + protection_buffer
-                take_profit = entry_price - ((stop_loss - entry_price) * 2)
-                
-                log_prediction(symbol, "SELL", entry_price, stop_loss, take_profit, "True Forex Bearish FVG Setup")
-                trade_result = send_free_cloud_trade(symbol, "SELL", entry_price, stop_loss, take_profit)
-                execution_results[symbol] = {"signal": "SELL", "entry": entry_price, "broker_response": trade_result}
-                continue
-                
-            else:
-                execution_results[symbol] = "Consolidating: No active FVG structures detected."
-
-        except Exception as server_error:
-            execution_results[symbol] = f"Structure calculation matrix fault: {str(server_error)}"
-
-    return jsonify({
-        "status": "scan_complete",
-        "timestamp": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-        "portfolio_summary": execution_results
-    }), 200
-
-if __name__ == "__main__":
-    init_database()
-    port = int(os.environ.get("PORT", 8080))
-    app.run(host="0.0.0.0", port=port)
+[2026-11-09 16:21:45 +0000] [3] [ERROR] Exception in worker process
+  File "/usr/local/lib/python3.10/site-packages/gunicorn/app/wsgiapp.py", line 58, in load
+Traceback (most recent call last):
+    return self.load_wsgiapp()
+  File "/usr/local/lib/python3.10/site-packages/gunicorn/arbiter.py", line 609, in spawn_worker
+  File "/usr/local/lib/python3.10/site-packages/gunicorn/workers/base.py", line 146, in load_wsgi
+    worker.init_process()
+  File "/usr/local/lib/python3.10/site-packages/gunicorn/app/wsgiapp.py", line 48, in load_wsgiapp
+    self.wsgi = self.app.wsgi()
+  File "/usr/local/lib/python3.10/site-packages/gunicorn/app/base.py", line 67, in wsgi
+  File "/usr/local/lib/python3.10/site-packages/gunicorn/workers/gthread.py", line 95, in init_process
+    self.callable = self.load()
+    super().init_process()
+  File "/usr/local/lib/python3.10/site-packages/gunicorn/workers/base.py", line 134, in init_process
+    self.load_wsgi()
+[2026-11-09 16:21:45 +0000] [2] [INFO] Listening at: http://0.0.0.0:8080 (2)
+[2026-11-09 16:21:45 +0000] [2] [INFO] Using worker: gthread
+[2026-11-09 16:21:44 +0000] [2] [ERROR] Reason: Worker failed to boot.
+[2026-11-09 16:21:45 +0000] [3] [INFO] Booting worker with pid: 3
+[2026-11-09 16:21:45 +0000] [2] [INFO] Starting gunicorn 22.0.0
+    return util.import_app(self.app_uri)
+  File "/usr/local/lib/python3.10/site-packages/gunicorn/util.py", line 371, in import_app
