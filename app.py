@@ -2,6 +2,7 @@ import os
 import json
 import requests
 import yfinance as yf
+import pandas as pd
 from datetime import datetime, time
 from flask import Flask, jsonify
 
@@ -45,7 +46,6 @@ def log_prediction(symbol, action, entry, sl, tp, rationale):
 
 def is_market_open():
     now = datetime.utcnow()
-    # FIXED: Handled missing collection for weekend check
     if now.weekday() in:
         return False
     current_time = now.time()
@@ -93,8 +93,16 @@ def auto_scan_all_pairs():
             ticker = yf.Ticker(yf_symbol)
             df = ticker.history(interval="15m", period="1d")
             
-            if df.empty or len(df) < 5:
+            if df.empty:
                 execution_results[symbol] = "Error: Not enough market data returned from feed."
+                continue
+
+            # SAFE FIX FOR YFINANCE MULTI-INDEX HEADERS
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+                
+            if len(df) < 5:
+                execution_results[symbol] = "Error: DataFrame contains insufficient candlestick periods."
                 continue
                 
             highs = df['High'].tolist()
