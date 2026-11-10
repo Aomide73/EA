@@ -12,7 +12,7 @@ app = Flask(__name__)
 DB_FILE = "ea_intelligence.json"
 ALLOWED_SYMBOLS = ["XAUUSD", "GBPUSD", "EURUSD", "AUDUSD"]
 SESSION_START = time(8, 0)
-SESSION_END = time(18, 0)
+SESSION_END = time(23, 0)
 
 # --- ACCOUNT INTEGRATION CREDENTIALS ---
 ACCOUNT_ID = os.environ.get("MT5_ACCOUNT_ID", "5957112")
