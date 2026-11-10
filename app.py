@@ -100,7 +100,7 @@ def background_scan_and_trade():
                 "GBPUSD": "GBPUSD=X",
                 "EURUSD": "EURUSD=X",
                 "AUDUSD": "AUDUSD=X",
-                "BTCUSD": "BTCUSD=X"
+                "BTCUSD": "BTC-USD=X"
             }
             yf_symbol = ticker_map[symbol]
             ticker = yf.Ticker(yf_symbol)
