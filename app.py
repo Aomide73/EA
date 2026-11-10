@@ -10,9 +10,9 @@ from pymongo import MongoClient  # MongoDB driver for persistent cloud storage
 app = Flask(__name__)
 
 # --- CONFIGURATIONS & HARDCODED SAFETY LOCKS ---
-ALLOWED_SYMBOLS = ["XAUUSD", "GBPUSD", "EURUSD", "AUDUSD", "BTCUSD"]
+ALLOWED_SYMBOLS = ["XAUUSD", "GBPUSD", "EURUSD", "AUDUSD",]
 SESSION_START = time(8, 0)
-SESSION_END = time(23, 0)
+SESSION_END = time(18, 0)
 
 ACCOUNT_ID = os.environ.get("MT5_ACCOUNT_ID", "5957112")
 PASSWORD = os.environ.get("MT5_PASSWORD")  
@@ -99,8 +99,7 @@ def background_scan_and_trade():
                 "XAUUSD": "GC=F",
                 "GBPUSD": "GBPUSD=X",
                 "EURUSD": "EURUSD=X",
-                "AUDUSD": "AUDUSD=X",
-                "BTCUSD": "BTC-USD"
+                "AUDUSD": "AUDUSD=X"
             }
             yf_symbol = ticker_map[symbol]
             ticker = yf.Ticker(yf_symbol)
