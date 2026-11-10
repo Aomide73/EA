@@ -100,7 +100,7 @@ def auto_scan_all_pairs():
                 "XAUUSD": "GC=F",      
                 "GBPUSD": "GBPUSD=X",  
                 "EURUSD": "EURUSD=X",  
-                "AUDUSD": "AUDUSDT=X"  
+                "AUDUSD": "AUDUSD=X"  
             }
             yf_symbol = ticker_map[symbol]
             
