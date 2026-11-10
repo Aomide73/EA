@@ -11,7 +11,7 @@ app = Flask(__name__)
 # --- CONFIGURATIONS & HARDCODED SAFETY LOCKS ---
 DB_FILE = "ea_intelligence.json"
 ALLOWED_SYMBOLS = ["XAUUSD", "GBPUSD", "EURUSD", "AUDUSD"]
-SESSION_START = time(00, 0)
+SESSION_START = time(1, 0)
 SESSION_END = time(18, 0)
 
 # --- ACCOUNT INTEGRATION CREDENTIALS ---
