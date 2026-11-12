@@ -1,9 +1,10 @@
 {
-  "$schema": "https://railway.app",
-  "cron": {
-    "schedule": "*/15 * * * *",
-    "command": "python -c \"from app import app; client = app.test_client(); response = client.post('/scan-all-pairs'); print(response.get_json())\""
+  "$schema": "https://railway.com",
+  "deploy": {
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 5
   }
 }
+
 
 
