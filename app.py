@@ -197,6 +197,33 @@ def auto_scan_all_pairs():
     }), 200
 
 
+@app.route("/force-trade", methods=["GET"])
+def force_test_trade():
+    symbol = "BTCUSD"
+    ticker = yf.Ticker("BTC-USD")
+    df = ticker.history(interval="15m", period="1d")
+    
+    if df is None or df.empty:
+        return jsonify({"success": False, "error": "Could not fetch BTC price from Yahoo Finance"}), 200
+        
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+        
+    entry_price = float(df['Close'].iloc[-1])
+    stop_loss = entry_price - 300.0
+    take_profit = entry_price + 600.0
+    
+    log_prediction_to_cloud(symbol, "BUY", entry_price, stop_loss, take_profit, "Manual Force Test Trade")
+    trade_result = send_free_cloud_trade(symbol, "BUY", entry_price, stop_loss, take_profit)
+    
+    return jsonify({
+        "forced_symbol": symbol,
+        "entry": entry_price,
+        "sl": stop_loss,
+        "tp": take_profit,
+        "result": trade_result
+    }), 200
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     app.run(host="0.0.0.0", port=port)
