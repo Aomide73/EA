@@ -10,7 +10,7 @@ from pymongo import MongoClient  # MongoDB driver for persistent cloud storage
 app = Flask(__name__)
 
 # --- CONFIGURATIONS & HARDCODED SAFETY LOCKS ---
-ALLOWED_SYMBOLS = ["XAUUSD", "GBPUSD", "EURUSD", "AUDUSD",]
+ALLOWED_SYMBOLS = ["BTCUSD", "XAUUSD", "GBPUSD", "EURUSD", "AUDUSD"]
 SESSION_START = time(8, 0)
 SESSION_END = time(18, 0)
 
@@ -80,8 +80,8 @@ def send_free_cloud_trade(symbol, action, entry, sl, tp):
         "op": "buy" if action.upper() == "BUY" else "sell", 
         "volume": 0.01,
         "price": float(entry),
-        "sl": round(float(sl), 5 if symbol != "XAUUSD" else 2),
-        "tp": round(float(tp), 5 if symbol != "XAUUSD" else 2)
+        "sl": round(float(sl), 5 if symbol not in ("XAUUSD", "BTCUSD") else 2),
+        "tp": round(float(tp), 5 if symbol not in ("XAUUSD", "BTCUSD") else 2)
     }
     try:
         response = requests.post(gateway_url, json=payload, timeout=10)
@@ -96,6 +96,7 @@ def background_scan_and_trade():
     for symbol in ALLOWED_SYMBOLS:
         try:
             ticker_map = {
+                "BTCUSD": "BTC-USD",
                 "XAUUSD": "GC=F",
                 "GBPUSD": "GBPUSD=X",
                 "EURUSD": "EURUSD=X",
@@ -129,7 +130,13 @@ def background_scan_and_trade():
             high_1 = highs[-2]     
             low_3 = lows[-4]       
 
-            pip_unit = 0.1 if symbol == "XAUUSD" else 0.0001
+            if symbol == "BTCUSD":
+                pip_unit = 1.0
+            elif symbol == "XAUUSD":
+                pip_unit = 0.1
+            else:
+                pip_unit = 0.0001
+
             protection_buffer = 2 * pip_unit
             entry_price = float(closes[-2])
 
