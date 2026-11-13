@@ -5,18 +5,16 @@ sleep 2
 
 MT5_EXE="/root/.wine/drive_c/Program Files/MetaTrader 5/terminal64.exe"
 
-if [ ! -f "$MT5_EXE" ]; then
-    echo "ERROR: terminal64.exe not found!"
-    find /root/.wine -name "terminal64.exe"
-    exit 1
+if [ -f "$MT5_EXE" ]; then
+    echo "Starting MetaTrader 5..."
+    wine "$MT5_EXE" /portable &
+    sleep 15
+else
+    echo "WARNING: terminal64.exe not found at $MT5_EXE"
 fi
 
-echo "Starting MetaTrader 5..."
-wine "$MT5_EXE" /portable &
-sleep 15
-
-echo "Starting mt5linux bridge..."
-python3 -m mt5linux --host 127.0.0.1 -p 18812 /usr/bin/python3 &
+echo "Starting mt5linux bridge with Windows Python..."
+python3 -m mt5linux --host 127.0.0.1 -p 18812 "wine /root/.wine/drive_c/Python310/python.exe" &
 sleep 5
 
 echo "Starting Gunicorn web server..."
