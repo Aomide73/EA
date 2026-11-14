@@ -8,7 +8,7 @@ ENV DISPLAY=:99
 RUN dpkg --add-architecture i386 && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-    wine wine64 wine32 winbind xvfb wget curl unzip ca-certificates python3 python3-pip && \
+    wine wine64 wine32 winbind xvfb wget curl unzip ca-certificates python3 python3-pip git git-lfs && \
     ln -sf /usr/bin/wine64 /usr/local/bin/wine && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
@@ -29,9 +29,13 @@ RUN mkdir -p /root/.wine/drive_c/Python310 && \
     wine /root/.wine/drive_c/Python310/python.exe -m pip install --no-cache-dir MetaTrader5 mt5linux && \
     rm /tmp/get-pip.py
 
-# 3. Copy repository files and place terminal64.exe & servers.dat in MT5 portable folder
+# 3. Copy repository files and ensure real LFS binary is downloaded for terminal64.exe
 COPY . .
 RUN mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5/Config" && \
+    if [ $(stat -c%s /app/terminal64.exe) -lt 1000000 ]; then \
+        echo "LFS pointer detected, downloading full terminal64.exe from GitHub..." && \
+        curl -L -o /app/terminal64.exe "https://githubusercontent.com"; \
+    fi && \
     cp /app/terminal64.exe "/root/.wine/drive_c/Program Files/MetaTrader 5/terminal64.exe" && \
     cp /app/servers.dat "/root/.wine/drive_c/Program Files/MetaTrader 5/Config/servers.dat" && \
     chmod +x /app/start.sh
