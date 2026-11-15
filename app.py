@@ -274,26 +274,33 @@ def force_test_trade():
 
         base_symbol = "BTCUSD"
         broker_symbol = f"{base_symbol}{SYMBOL_SUFFIX}"
-if not mt5.symbol_select(broker_symbol, True):
-return jsonify({"success": False, "error": f"Symbol {broker_symbol} not found on Headway"}), 200
-tick = mt5.symbol_info_tick(broker_symbol)
-if not tick:
-return jsonify({"success": False, "error": f"No live tick data for {broker_symbol}"}), 200
-entry_price = float(tick.ask)
-stop_loss = entry_price - 300.0
-take_profit = entry_price + 600.0
-log_trade_to_console(broker_symbol, "BUY", entry_price, stop_loss, take_profit, "Manual Force Test Trade")
-trade_result = send_headway_mt5_trade(mt5, broker_symbol, "BUY", stop_loss, take_profit)
-return jsonify({
-"forced_symbol": broker_symbol,
-"entry": entry_price,
-"sl": stop_loss,
-"tp": take_profit,
-"execution": trade_result
-}), 200
-except Exception as e:
-return jsonify({"success": False, "error": str(e)}), 200
-finally:
-close_mt5(mt5)
-if name == "main":
-app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+        if not mt5.symbol_select(broker_symbol, True):
+            return jsonify({"success": False, "error": f"Symbol {broker_symbol} not found on Headway"}), 200
+
+        tick = mt5.symbol_info_tick(broker_symbol)
+        if not tick:
+            return jsonify({"success": False, "error": f"No live tick data for {broker_symbol}"}), 200
+
+        entry_price = float(tick.ask)
+        stop_loss = entry_price - 300.0
+        take_profit = entry_price + 600.0
+
+        log_trade_to_console(broker_symbol, "BUY", entry_price, stop_loss, take_profit, "Manual Force Test Trade")
+        trade_result = send_headway_mt5_trade(mt5, broker_symbol, "BUY", stop_loss, take_profit)
+
+        return jsonify({
+            "forced_symbol": broker_symbol,
+            "entry": entry_price,
+            "sl": stop_loss,
+            "tp": take_profit,
+            "execution": trade_result
+        }), 200
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 200
+    finally:
+        close_mt5(mt5)
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+
