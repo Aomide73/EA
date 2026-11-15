@@ -277,7 +277,6 @@ def force_test_trade():
 
         entry_price = float(tick.ask)
         stop_loss = entry_price - 300.0
-Use code with caution.
 take_profit = entry_price + 600.0
 log_trade_to_console(broker_symbol, "BUY", entry_price, stop_loss, take_profit, "Manual Force Test Trade")
 trade_result = send_headway_mt5_trade(mt5, broker_symbol, "BUY", stop_loss, take_profit)
