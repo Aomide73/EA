@@ -32,6 +32,10 @@ RUN wget -q https://mql5.com -O /tmp/mt5setup.exe && \
     sleep 15 && \
     rm /tmp/mt5setup.exe
 
+# Copy your valid Headway servers.dat into MT5's Config folder
+RUN mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5/Config"
+COPY servers.dat "/root/.wine/drive_c/Program Files/MetaTrader 5/Config/servers.dat"
+
 COPY . .
 RUN chmod +x /app/start.sh
 
