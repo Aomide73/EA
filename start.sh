@@ -9,19 +9,19 @@ MT5_DIR="/root/.wine/drive_c/Program Files/MetaTrader 5"
 MT5_EXE="$MT5_DIR/terminal64.exe"
 
 if [ -f "$MT5_EXE" ]; then
-    FILE_SIZE=$(stat -c%s "$MT5_EXE")
-    echo "Found terminal64.exe ($FILE_SIZE bytes). Starting MetaTrader 5..."
-    cd "$MT5_DIR"
-    wine "$MT5_EXE" /portable &
-    sleep 20
-    cd /app
+    echo "Starting MetaTrader 5 with AutoTrading enabled..."
+    cp /app/mt5_config.ini "$MT5_DIR/mt5_config.ini"
+    wine "$MT5_EXE" /portable /config:"$MT5_DIR/mt5_config.ini" &
 else
     echo "ERROR: terminal64.exe not found at $MT5_EXE"
 fi
 
-echo "Starting mt5linux bridge with Windows Python..."
-python3 -m mt5linux "wine /root/.wine/drive_c/Python310/python.exe" --host 127.0.0.1 -p 18812 &
-sleep 8
+# Start mt5linux bridge after MT5 initializes
+(
+    sleep 20
+    echo "Starting mt5linux bridge..."
+    python3 -m mt5linux "wine C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812
+) &
 
-echo "Starting Gunicorn web server..."
-exec gunicorn --bind 0.0.0.0:${PORT:-5000} app:app --workers 1 --threads 2
+echo "Starting Gunicorn immediately for Railway healthcheck..."
+exec gunicorn --bind 0.0.0.0:${PORT:-5000} app:app --workers 1 --threads 2 --timeout 120
