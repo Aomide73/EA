@@ -43,6 +43,7 @@ def close_mt5(mt5):
 
 
 def log_trade_to_console(symbol, action, entry, sl, tp, rationale):
+    """Logs trade signals directly to Railway Deploy Logs."""
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     print(
         f"[{now_str} UTC] [{symbol}] SIGNAL: {action} | "
@@ -53,6 +54,7 @@ def log_trade_to_console(symbol, action, entry, sl, tp, rationale):
 
 
 def is_market_open():
+    """Checks if current UTC time is within Monday-Friday 08:00-18:00 UTC."""
     now = datetime.now(timezone.utc)
     if now.weekday() in (5, 6):
         return False
@@ -60,6 +62,7 @@ def is_market_open():
 
 
 def has_open_position(mt5, broker_symbol):
+    """Checks if the EA already has an open trade on this symbol."""
     positions = mt5.positions_get(symbol=broker_symbol)
     if positions:
         for pos in positions:
@@ -69,6 +72,7 @@ def has_open_position(mt5, broker_symbol):
 
 
 def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp):
+    """Sends a market order to MT5 using supported broker filling modes."""
     mt5.symbol_select(broker_symbol, True)
     sym_info = mt5.symbol_info(broker_symbol)
     tick = mt5.symbol_info_tick(broker_symbol)
@@ -123,6 +127,7 @@ def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp):
 
 
 def background_scan_and_trade():
+    """Scans all configured symbols on M15 for BOS + FVG setups and executes trades."""
     if not scan_lock.acquire(blocking=False):
         print("Scan already in progress, skipping overlapping run.", flush=True)
         return
@@ -152,9 +157,10 @@ def background_scan_and_trade():
                     print(f"[{broker_symbol}] Insufficient MT5 candles.", flush=True)
                     continue
 
-                highs = [float(r[2]) for r in rates]
-                lows = [float(r[3]) for r in rates]
-                closes = [float(r[4]) for r in rates]
+                # Candle tuple indices: 2=high, 3=low, 4=close
+                highs = [float(candle[2]) for candle in rates]
+                lows = [float(candle[3]) for candle in rates]
+                closes = [float(candle[4]) for candle in rates]
 
                 # Prior swing structure (excluding the last 5 candles)
                 strong_swing_high = max(highs[-20:-5])
@@ -205,10 +211,9 @@ def background_scan_and_trade():
 
 def auto_scheduler_loop():
     """Aligns scans with M15 candle closes (:00, :15, :30, :45 UTC)."""
-    time_module.sleep(35)  # Initial wait for Wine + MT5 + mt5linux to boot
+    time_module.sleep(35)
     while True:
         now = datetime.now(timezone.utc)
-        # Wait until 5 seconds after the next 15-minute candle close
         seconds_past_quarter = (now.minute % 15) * 60 + now.second
         sleep_seconds = (900 - seconds_past_quarter) + 5
         time_module.sleep(sleep_seconds)
@@ -223,6 +228,7 @@ threading.Thread(target=auto_scheduler_loop, daemon=True).start()
 
 
 def is_authorized():
+    """Validates API key passed via query string (?key=...) or X-API-Key header."""
     token = request.args.get("key") or request.headers.get("X-API-Key")
     return token == API_SECRET
 
@@ -268,28 +274,3 @@ def force_test_trade():
         base_symbol = "BTCUSD"
         broker_symbol = f"{base_symbol}{SYMBOL_SUFFIX}"
 
-        if not mt5.symbol_select(broker_symbol, True):
-            return jsonify({"success": False, "error": f"Symbol {broker_symbol} not found on Headway"}), 200
-
-        tick = mt5.symbol_info_tick(broker_symbol)
-        if not tick:
-            return jsonify({"success": False, "error": f"No live tick data for {broker_symbol}"}), 200
-
-        entry_price = float(tick.ask)
-        stop_loss = entry_price - 300.0
-take_profit = entry_price + 600.0
-log_trade_to_console(broker_symbol, "BUY", entry_price, stop_loss, take_profit, "Manual Force Test Trade")
-trade_result = send_headway_mt5_trade(mt5, broker_symbol, "BUY", stop_loss, take_profit)
-return jsonify({
-"forced_symbol": broker_symbol,
-"entry": entry_price,
-"sl": stop_loss,
-"tp": take_profit,
-"execution": trade_result
-}), 200
-except Exception as e:
-return jsonify({"success": False, "error": str(e)}), 200
-finally:
-close_mt5(mt5)
-if name == "main":
-app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
