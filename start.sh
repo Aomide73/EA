@@ -1,9 +1,6 @@
 #!/bin/bash
 rm -f /tmp/.X99-lock
 
-echo "Testing app.py import..."
-python3 -c "import app" || exit 1
-
 echo "Starting minimal virtual display (Xvfb)..."
 Xvfb :99 -screen 0 640x480x8 &
 sleep 2
@@ -26,7 +23,7 @@ fi
 (
     sleep 20
     echo "Starting mt5linux bridge..."
-    python3 -m mt5linux "wine64 C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812
+    python3 -m mt5linux "C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812
 ) &
 
 echo "Starting Gunicorn immediately for Railway healthcheck..."
