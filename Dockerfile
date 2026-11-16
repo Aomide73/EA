@@ -5,10 +5,10 @@ ENV WINEPREFIX=/root/.wine
 ENV WINEARCH=win64
 ENV DISPLAY=:99
 
-RUN dpkg --add-architecture i386 && \
-    apt-get update && \
+# Install pure 64-bit Wine, Xvfb, unzip, and Linux Python
+RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-    wine wine64 wine32 xvfb wget curl ca-certificates \
+    wine64 xvfb wget curl unzip ca-certificates \
     python3 python3-pip && \
     rm -rf /var/lib/apt/lists/*
 
@@ -16,18 +16,24 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip3 install --no-cache-dir -r requirements.txt
 
-RUN wget -q https://www.python.org/ftp/python/3.10.11/python-3.10.11-amd64.exe -O /tmp/python-installer.exe && \
-    xvfb-run -a wine64 /tmp/python-installer.exe /quiet InstallAllUsers=1 PrependPath=1 TargetDir=C:\\Python310 && \
-    rm /tmp/python-installer.exe
+# Install pure 64-bit Windows Python 3.10 Embeddable Zip
+RUN mkdir -p /root/.wine/drive_c/Python310 && \
+    wget -q https://python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip -O /tmp/py64.zip && \
+    unzip -q /tmp/py64.zip -d /root/.wine/drive_c/Python310 && \
+    rm /tmp/py64.zip && \
+    sed -i 's/#import site/import site/' /root/.wine/drive_c/Python310/python310._pth
 
-RUN xvfb-run -a wine64 C:\\Python310\\python.exe -m pip install --no-cache-dir MetaTrader5 mt5linux
+# Install pip, MetaTrader5, and mt5linux inside 64-bit Wine Python
+RUN wget -q https://pypa.io/get-pip.py -O /root/.wine/drive_c/Python310/get-pip.py && \
+    xvfb-run -a wine64 C:\\Python310\\python.exe C:\\Python310\\get-pip.py --no-warn-script-location && \
+    xvfb-run -a wine64 C:\\Python310\\python.exe -m pip install --no-cache-dir MetaTrader5 mt5linux
 
-RUN wget -q https://mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe -O /tmp/mt5setup.exe && \
-    xvfb-run -a wine64 /tmp/mt5setup.exe /auto && \
-    sleep 15 && \
-    rm /tmp/mt5setup.exe
-
+# Unpack 64-bit MetaTrader 5 and Headway servers.dat
 RUN mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5/Config"
+COPY ["terminal64.zip.*", "/tmp/"]
+RUN cat /tmp/terminal64.zip.* > /tmp/terminal64.zip && rm -f /tmp/terminal64.zip.*
+RUN unzip -q /tmp/terminal64.zip -d "/root/.wine/drive_c/Program Files/MetaTrader 5/" && \
+    rm /tmp/terminal64.zip
 COPY ["servers.dat", "/root/.wine/drive_c/Program Files/MetaTrader 5/Config/servers.dat"]
 
 COPY . .
