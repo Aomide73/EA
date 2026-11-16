@@ -5,10 +5,11 @@ ENV WINEPREFIX=/root/.wine
 ENV WINEARCH=win64
 ENV DISPLAY=:99
 
+# Include the 'wine' wrapper package alongside wine64 and wine32
 RUN dpkg --add-architecture i386 && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-    wine64 wine32 xvfb wget curl ca-certificates \
+    wine wine64 wine32 xvfb wget curl ca-certificates \
     python3 python3-pip && \
     rm -rf /var/lib/apt/lists/*
 
@@ -22,7 +23,7 @@ RUN wget -q https://www.python.org/ftp/python/3.10.11/python-3.10.11-amd64.exe -
 
 RUN xvfb-run -a wine C:\\Python310\\python.exe -m pip install --no-cache-dir MetaTrader5 mt5linux
 
-RUN wget -q https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe -O /tmp/mt5setup.exe && \
+RUN wget -q https://mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe -O /tmp/mt5setup.exe && \
     xvfb-run -a wine /tmp/mt5setup.exe /auto && \
     sleep 15 && \
     rm /tmp/mt5setup.exe
