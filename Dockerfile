@@ -6,12 +6,13 @@ ENV WINEARCH=win64
 ENV DISPLAY=:99
 ENV WINEDEBUG=-all
 
-# Install pure 64-bit Wine, Xvfb, unzip, and Linux Python
+# Install Wine (both wrapper and 64-bit), Xvfb, unzip, and Linux Python
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-    wine64 xvfb wget curl unzip ca-certificates \
+    wine wine64 xvfb wget curl unzip ca-certificates \
     python3 python3-pip && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \
+    if [ ! -f /usr/bin/wine64 ] && [ -f /usr/lib/wine/wine64 ]; then ln -s /usr/lib/wine/wine64 /usr/local/bin/wine64; fi
 
 WORKDIR /app
 COPY requirements.txt .
