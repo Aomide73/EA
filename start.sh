@@ -1,14 +1,18 @@
 #!/bin/bash
 rm -f /tmp/.X99-lock
 
-echo "Starting virtual display (Xvfb)..."
-Xvfb :99 -screen 0 1024x768x16 &
+echo "Starting minimal virtual display (Xvfb)..."
+Xvfb :99 -screen 0 640x480x8 &
 sleep 2
 
 MT5_DIR="/root/.wine/drive_c/Program Files/MetaTrader 5"
 MT5_EXE="$MT5_DIR/terminal64.exe"
 
 if [ -f "$MT5_EXE" ]; then
+    echo "Cleaning default open charts to save RAM..."
+    rm -rf "$MT5_DIR/Profiles/Charts/Default/"*.chr
+    rm -rf "$MT5_DIR/MQL5/Profiles/Charts/Default/"*.chr
+
     echo "Starting MetaTrader 5 with AutoTrading enabled..."
     cp /app/mt5_config.ini "$MT5_DIR/mt5_config.ini"
     wine64 "$MT5_EXE" /portable /config:"$MT5_DIR/mt5_config.ini" &

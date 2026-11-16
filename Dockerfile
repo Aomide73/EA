@@ -4,6 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV WINEPREFIX=/root/.wine
 ENV WINEARCH=win64
 ENV DISPLAY=:99
+ENV WINEDEBUG=-all
 
 # Install pure 64-bit Wine, Xvfb, unzip, and Linux Python
 RUN apt-get update && \
@@ -18,13 +19,13 @@ RUN pip3 install --no-cache-dir -r requirements.txt
 
 # Install pure 64-bit Windows Python 3.10 Embeddable Zip
 RUN mkdir -p /root/.wine/drive_c/Python310 && \
-    wget -q https://python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip -O /tmp/py64.zip && \
+    wget -q https://python.org -O /tmp/py64.zip && \
     unzip -q /tmp/py64.zip -d /root/.wine/drive_c/Python310 && \
     rm /tmp/py64.zip && \
     sed -i 's/#import site/import site/' /root/.wine/drive_c/Python310/python310._pth
 
 # Install pip, MetaTrader5, and mt5linux inside 64-bit Wine Python
-RUN wget -q https://pypa.io/get-pip.py -O /root/.wine/drive_c/Python310/get-pip.py && \
+RUN wget -q https://pypa.io -O /root/.wine/drive_c/Python310/get-pip.py && \
     xvfb-run -a wine64 C:\\Python310\\python.exe C:\\Python310\\get-pip.py --no-warn-script-location && \
     xvfb-run -a wine64 C:\\Python310\\python.exe -m pip install --no-cache-dir MetaTrader5 mt5linux
 
