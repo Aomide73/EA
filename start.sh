@@ -11,16 +11,15 @@ MT5_EXE="$MT5_DIR/terminal64.exe"
 if [ -f "$MT5_EXE" ]; then
     echo "Starting MetaTrader 5 with AutoTrading enabled..."
     cp /app/mt5_config.ini "$MT5_DIR/mt5_config.ini"
-    wine "$MT5_EXE" /portable /config:"$MT5_DIR/mt5_config.ini" &
+    wine64 "$MT5_EXE" /portable /config:"$MT5_DIR/mt5_config.ini" &
 else
     echo "ERROR: terminal64.exe not found at $MT5_EXE"
 fi
 
-# Start mt5linux bridge after MT5 initializes
 (
     sleep 20
     echo "Starting mt5linux bridge..."
-    python3 -m mt5linux "wine C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812
+    python3 -m mt5linux "wine64 C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812
 ) &
 
 echo "Starting Gunicorn immediately for Railway healthcheck..."
