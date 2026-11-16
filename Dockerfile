@@ -19,13 +19,17 @@ RUN pip3 install --no-cache-dir -r requirements.txt
 
 # Install pure 64-bit Windows Python 3.10 Embeddable Zip
 RUN mkdir -p /root/.wine/drive_c/Python310 && \
-    wget -q https://python.org -O /tmp/py64.zip && \
+    PY_HOST="https://www.python.org" && \
+    PY_PATH="/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip" && \
+    wget -q "${PY_HOST}${PY_PATH}" -O /tmp/py64.zip && \
     unzip -q /tmp/py64.zip -d /root/.wine/drive_c/Python310 && \
     rm /tmp/py64.zip && \
     sed -i 's/#import site/import site/' /root/.wine/drive_c/Python310/python310._pth
 
 # Install pip, MetaTrader5, and mt5linux inside 64-bit Wine Python
-RUN wget -q https://pypa.io -O /root/.wine/drive_c/Python310/get-pip.py && \
+RUN PIP_HOST="https://bootstrap.pypa.io" && \
+    PIP_PATH="/get-pip.py" && \
+    wget -q "${PIP_HOST}${PIP_PATH}" -O /root/.wine/drive_c/Python310/get-pip.py && \
     xvfb-run -a wine64 C:\\Python310\\python.exe C:\\Python310\\get-pip.py --no-warn-script-location && \
     xvfb-run -a wine64 C:\\Python310\\python.exe -m pip install --no-cache-dir MetaTrader5 mt5linux
 
