@@ -1,6 +1,9 @@
 #!/bin/bash
 rm -f /tmp/.X99-lock
 
+echo "Testing app.py import..."
+python3 -c "import app" || exit 1
+
 echo "Starting minimal virtual display (Xvfb)..."
 Xvfb :99 -screen 0 640x480x8 &
 sleep 2
@@ -27,4 +30,4 @@ fi
 ) &
 
 echo "Starting Gunicorn immediately for Railway healthcheck..."
-exec gunicorn --bind 0.0.0.0:${PORT:-5000} app:app --workers 1 --threads 2 --timeout 120
+exec gunicorn --bind 0.0.0.0:${PORT:-5000} app:app --workers 1 --threads 2 --timeout 120 --capture-output --log-level info
