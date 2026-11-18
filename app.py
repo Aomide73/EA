@@ -16,8 +16,9 @@ MAGIC_NUMBER = 202601
 
 ACCOUNT_ID = int(os.environ.get("MT5_ACCOUNT_ID", "0"))
 PASSWORD = os.environ.get("MT5_PASSWORD", "")
-SERVER = os.environ.get("MT5_SERVER", "Headway-Demo")
+SERVER = os.environ.get("MT5_SERVER", os.environ.get("MTS_SERVER", "Headway-Demo"))
 API_SECRET = os.environ.get("API_SECRET", "change-me-in-railway")
+MT5_PATH = "C:\\Program Files\\MetaTrader 5\\terminal64.exe"
 
 scan_lock = threading.Lock()
 
@@ -94,7 +95,6 @@ def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp):
         "price": round(price, digits),
         "sl": round(float(sl), digits),
         "tp": round(float(tp), digits),
-
         "deviation": 30,
         "magic": MAGIC_NUMBER,
         "comment": "Railway SMC EA",
@@ -138,7 +138,7 @@ def background_scan_and_trade():
         print(f"--- SMC Scan Started at {datetime.now(timezone.utc)} ---", flush=True)
         mt5 = get_mt5()
 
-        if not mt5.initialize(login=ACCOUNT_ID, password=PASSWORD, server=SERVER):
+        if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER):
             print(f"MT5 Login Failed: {mt5.last_error()}", flush=True)
             return
 
@@ -155,7 +155,7 @@ def background_scan_and_trade():
 
                 rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M15, 0, 30)
                 if rates is None or len(rates) < 25:
-                    print(f"[{broker_symbol}] Insufficient MT5 candles.", flush=True)
+                    print(f"[{broker_symbol}] Insufficient M15 candles.", flush=True)
                     continue
 
                 # Candle tuple indices: 2=high, 3=low, 4=close
@@ -176,7 +176,7 @@ def background_scan_and_trade():
                 fvg_bearish = highs[-2] < lows[-4]
 
                 sym_info = mt5.symbol_info(broker_symbol)
-                protection_buffer = 20 * sym_info.point
+                protection_buffer = 25 * sym_info.point
                 entry_price = closes[-2]
 
                 if fvg_bullish and recent_bos_bullish:
@@ -250,13 +250,13 @@ def auto_scan_all_pairs():
 
     if not is_market_open():
         return jsonify({
-            "status": "blocked",
+            "status": "Blocked",
             "reason": "Outside trading hours (08:00-18:00 UTC) or weekend lock active."
         }), 200
 
     threading.Thread(target=background_scan_and_trade, daemon=True).start()
     return jsonify({
-        "status": "scan_initiated",
+        "status": "Scan initiated",
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     }), 200
 
@@ -269,7 +269,7 @@ def force_test_trade():
     mt5 = None
     try:
         mt5 = get_mt5()
-        if not mt5.initialize(login=ACCOUNT_ID, password=PASSWORD, server=SERVER):
+        if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER):
             return jsonify({"success": False, "error": f"MT5 Login Failed: {mt5.last_error()}"}), 200
 
         base_symbol = "BTCUSD"
@@ -303,4 +303,3 @@ def force_test_trade():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-
