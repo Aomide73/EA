@@ -22,7 +22,8 @@ else
 fi
 
 echo "Starting mt5linux bridge..."
-python3 -m mt5linux "wine64 C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812 &
+python3 -m mt5linux "C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812 &
+
 sleep 5
 
 echo "Starting Gunicorn..."
