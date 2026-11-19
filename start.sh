@@ -16,7 +16,7 @@ if [ -f "$MT5_EXE" ]; then
     echo "Starting MetaTrader 5 with AutoTrading enabled..."
     cp /app/mt5_config.ini "$MT5_DIR/mt5_config.ini"
     wine64 "$MT5_EXE" /portable /config:"C:\\Program Files\\MetaTrader 5\\mt5_config.ini" &
-    sleep 10
+    sleep 30
 else
     echo "ERROR: terminal64.exe not found at $MT5_EXE"
 fi
