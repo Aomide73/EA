@@ -7,6 +7,7 @@ ENV WINEDEBUG=-all
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
+    python3 -m mt5linux "C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812 &
     wine wine64 xvfb xauth wget curl unzip ca-certificates \
     python3 python3-pip && \
     rm -rf /var/lib/apt/lists/* && \
