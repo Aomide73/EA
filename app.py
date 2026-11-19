@@ -32,13 +32,15 @@ def get_mt5():
 
 
 def close_mt5(mt5):
-    """Safely closes MT5 session and underlying RPyC socket."""
+    """Safely closes RPyC socket without killing the MT5 terminal."""
     if mt5 is None:
         return
     try:
-        mt5.shutdown()
+        if hasattr(mt5, "_MetaTrader5__conn") and mt5._MetaTrader5__conn:
+            mt5._MetaTrader5__conn.close()
     except Exception:
         pass
+
     try:
         if hasattr(mt5, "_MetaTrader5__conn") and mt5._MetaTrader5__conn:
             mt5._MetaTrader5__conn.close()
