@@ -25,7 +25,10 @@ scan_lock = threading.Lock()
 
 def get_mt5():
     """Creates an RPC connection to the local mt5linux bridge."""
-    return MetaTrader5(host="127.0.0.1", port=18812)
+    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
+    mt5._MetaTrader5__conn._config["sync_request_timeout"] = 120
+    return mt5
+
 
 
 def close_mt5(mt5):
@@ -138,7 +141,8 @@ def background_scan_and_trade():
         print(f"--- SMC Scan Started at {datetime.now(timezone.utc)} ---", flush=True)
         mt5 = get_mt5()
 
-        if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER):
+        if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER, timeout=60000):
+
             print(f"MT5 Login Failed: {mt5.last_error()}", flush=True)
             return
 
@@ -269,7 +273,8 @@ def force_test_trade():
     mt5 = None
     try:
         mt5 = get_mt5()
-        if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER):
+        if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER, timeout=60000):
+
             return jsonify({"success": False, "error": f"MT5 Login Failed: {mt5.last_error()}"}), 200
 
         base_symbol = "BTCUSD"
