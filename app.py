@@ -1,7 +1,10 @@
 import os
+import json
 import threading
+import traceback
 import time as time_module
-from datetime import datetime, time, timezone
+from collections import deque
+from datetime import datetime, time, timezone, timedelta
 from flask import Flask, jsonify, request
 from mt5linux import MetaTrader5
 
@@ -16,13 +19,77 @@ MAGIC_NUMBER = 202601
 
 ACCOUNT_ID = int(os.environ.get("MT5_ACCOUNT_ID", "0"))
 PASSWORD = os.environ.get("MT5_PASSWORD", "")
-SERVER = os.environ.get("MT5_SERVER", os.environ.get("MTS_SERVER", "Headway-Demo"))
+SERVER = os.environ.get("MT5_SERVER", "Headway-Demo")
 API_SECRET = os.environ.get("API_SECRET", "change-me-in-railway")
 MT5_PATH = "C:\\Program Files\\MetaTrader 5\\terminal64.exe"
 
+STATE_FILE = os.environ.get("STRATEGY_STATE_PATH", "/tmp/strategy_lab_state.json")
+
 scan_lock = threading.Lock()
+state_lock = threading.Lock()
+EVENT_LOGS = deque(maxlen=250)
 
 
+# --- STRUCTURED LOGGING & ERROR HELPERS ---
+def log_event(level, category, message, extra=None):
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    entry = {
+        "timestamp_utc": now_str,
+        "level": level.upper(),
+        "category": category.upper(),
+        "message": message,
+        "details": extra or {}
+    }
+    EVENT_LOGS.appendleft(entry)
+    detail_str = f" | {json.dumps(extra)}" if extra else ""
+    print(f"[{now_str} UTC] [{level.upper()}] [{category.upper()}] {message}{detail_str}", flush=True)
+
+
+def log_trade_to_console(symbol, action, entry, sl, tp, rationale):
+    log_event(
+        "INFO",
+        "SIGNAL",
+        f"{symbol} {action} @ {round(float(entry), 5)}",
+        {
+            "sl": round(float(sl), 5),
+            "tp": round(float(tp), 5),
+            "rationale": rationale
+        }
+    )
+
+
+# --- PERSISTENT STATE FOR DISCOVERY LAB & TRADE GUARDIAN ---
+def default_state():
+    return {
+        "discovered_strategies": {},
+        "shadow_predictions": [],
+        "guardian_memory": {},
+        "last_5m_scan": None
+    }
+
+
+def load_state():
+    with state_lock:
+        if os.path.exists(STATE_FILE):
+            try:
+                with open(STATE_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    base = default_state()
+                    base.update(data)
+                    return base
+            except Exception as e:
+                log_event("ERROR", "STATE", f"Failed reading state file, resetting: {e}")
+        return default_state()
+
+
+def save_state(state):
+    with state_lock:
+        try:
+            with open(STATE_FILE, "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=2)
+        except Exception as e:
+            log_event("ERROR", "STATE", f"Failed saving state file: {e}")
+# --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
 def get_mt5():
     """Creates an RPC connection to the local mt5linux bridge."""
     mt5 = MetaTrader5(host="127.0.0.1", port=18812)
@@ -30,33 +97,29 @@ def get_mt5():
     return mt5
 
 
+def connect_and_login():
+    """Connects to mt5linux and logs into the MT5 terminal cleanly."""
+    mt5 = get_mt5()
+    if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER, timeout=60000):
+        err = mt5.last_error()
+        close_mt5(mt5)
+        raise RuntimeError(f"MT5 Login Failed: {err}")
+    return mt5
+
 
 def close_mt5(mt5):
-    """Safely closes RPyC socket without killing the MT5 terminal."""
+    """Safely closes MT5 session and underlying RPyC socket."""
     if mt5 is None:
         return
     try:
-        if hasattr(mt5, "_MetaTrader5__conn") and mt5._MetaTrader5__conn:
-            mt5._MetaTrader5__conn.close()
+        mt5.shutdown()
     except Exception:
         pass
-
     try:
-        if hasattr(mt5, "_MetaTrader5__conn") and mt5._MetaTrader5__conn:
+        if hasattr(mt5, "_MetaTrader5__conn") and mt5._MetaTrader5__conn is not None:
             mt5._MetaTrader5__conn.close()
     except Exception:
         pass
-
-
-def log_trade_to_console(symbol, action, entry, sl, tp, rationale):
-    """Logs trade signals directly to Railway Deploy Logs."""
-    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    print(
-        f"[{now_str} UTC] [{symbol}] SIGNAL: {action} | "
-        f"Entry: {round(float(entry), 5)} | SL: {round(float(sl), 5)} | "
-        f"TP: {round(float(tp), 5)} | Rationale: {rationale}",
-        flush=True
-    )
 
 
 def is_market_open():
@@ -67,173 +130,665 @@ def is_market_open():
     return SESSION_START <= now.time() <= SESSION_END
 
 
+def get_open_ea_positions(mt5, broker_symbol=None):
+    """Returns all open positions belonging to this EA's MAGIC_NUMBER."""
+    positions = mt5.positions_get(symbol=broker_symbol) if broker_symbol else mt5.positions_get()
+    if not positions:
+        return []
+    return [pos for pos in positions if pos.magic == MAGIC_NUMBER]
+
+
 def has_open_position(mt5, broker_symbol):
-    """Checks if the EA already has an open trade on this symbol."""
-    positions = mt5.positions_get(symbol=broker_symbol)
-    if positions:
-        for pos in positions:
-            if pos.magic == MAGIC_NUMBER:
-                return True
-    return False
+    return len(get_open_ea_positions(mt5, broker_symbol)) > 0
 
 
-def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp):
+# --- ORDER EXECUTION & MODIFICATION ---
+def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp, comment="Railway SMC EA"):
     """Sends a market order to MT5 using supported broker filling modes."""
-    mt5.symbol_select(broker_symbol, True)
-    sym_info = mt5.symbol_info(broker_symbol)
-    tick = mt5.symbol_info_tick(broker_symbol)
+    try:
+        mt5.symbol_select(broker_symbol, True)
+        sym_info = mt5.symbol_info(broker_symbol)
+        tick = mt5.symbol_info_tick(broker_symbol)
 
-    if not sym_info or not tick:
-        return {"success": False, "error": f"No live symbol/tick data for {broker_symbol}"}
+        if not sym_info or not tick:
+            return {"success": False, "error": "No live symbol/tick data found"}
 
-    is_buy = action.upper() == "BUY"
-    order_type = mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL
-    price = float(tick.ask) if is_buy else float(tick.bid)
-    digits = sym_info.digits
-    volume = max(0.01, float(sym_info.volume_min))
+        is_buy = action.upper() == "BUY"
+        order_type = mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL
+        price = float(tick.ask) if is_buy else float(tick.bid)
+        digits = sym_info.digits
+        volume = max(0.01, float(sym_info.volume_min))
 
-    base_request = {
-        "action": mt5.TRADE_ACTION_DEAL,
-        "symbol": broker_symbol,
-        "volume": volume,
-        "type": order_type,
-        "price": round(price, digits),
-        "sl": round(float(sl), digits),
-        "tp": round(float(tp), digits),
-        "deviation": 30,
-        "magic": MAGIC_NUMBER,
-        "comment": "Railway SMC EA",
-        "type_time": mt5.ORDER_TIME_GTC,
-    }
+        base_request = {
+            "action": mt5.TRADE_ACTION_DEAL,
+            "symbol": broker_symbol,
+            "volume": volume,
+            "type": order_type,
+            "price": round(price, digits),
+            "sl": round(float(sl), digits),
+            "tp": round(float(tp), digits),
+            "deviation": 30,
+            "magic": MAGIC_NUMBER,
+            "comment": comment[:31],
+            "type_time": mt5.ORDER_TIME_GTC,
+        }
 
-    for filling in (mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_FOK, mt5.ORDER_FILLING_RETURN):
-        req = dict(base_request)
-        req["type_filling"] = filling
+        for filling in (mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_FOK, mt5.ORDER_FILLING_RETURN):
+            req = dict(base_request)
+            req["type_filling"] = filling
+            result = mt5.order_send(req)
+
+            if result is None:
+                continue
+            if result.retcode == mt5.TRADE_RETCODE_DONE:
+                return {
+                    "success": True,
+                    "order": result.order,
+                    "price": result.price,
+                    "comment": result.comment
+                }
+            if result.retcode != 10030:
+                return {
+                    "success": False,
+                    "retcode": result.retcode,
+                    "comment": result.comment
+                }
+
+        return {"success": False, "error": f"Order rejected by MT5: {mt5.last_error()}"}
+    except Exception as e:
+        log_event("ERROR", "EXECUTION", f"Trade send exception on {broker_symbol}: {e}")
+        return {"success": False, "error": str(e)}
+
+
+def modify_position_sl_tp(mt5, position, new_sl, new_tp):
+    """Updates SL/TP on an open MT5 position."""
+    try:
+        sym_info = mt5.symbol_info(position.symbol)
+        digits = sym_info.digits if sym_info else 5
+        req = {
+            "action": mt5.TRADE_ACTION_SLTP,
+            "symbol": position.symbol,
+            "position": position.ticket,
+            "sl": round(float(new_sl), digits),
+            "tp": round(float(new_tp), digits),
+            "magic": MAGIC_NUMBER
+        }
         result = mt5.order_send(req)
+        if result and result.retcode == mt5.TRADE_RETCODE_DONE:
+            return True
+        log_event("WARN", "MODIFICATION", f"Failed modifying ticket {position.ticket}", {
+            "retcode": getattr(result, "retcode", None),
+            "last_error": str(mt5.last_error())
+        })
+        return False
+    except Exception as e:
+        log_event("ERROR", "MODIFICATION", f"Exception modifying position {position.ticket}: {e}")
+        return False
+    # --- CRT DAILY BIAS, HTF POI TARGETING & TIGHT LTF ENTRY ---
+def unpack_candles(rates):
+    """Extracts OHLC arrays from MT5 rate tuples (index: 1=open, 2=high, 3=low, 4=close)."""
+    opens = [float(c[1]) for c in rates]
+    highs = [float(c[2]) for c in rates]
+    lows = [float(c[3]) for c in rates]
+    closes = [float(c[4]) for c in rates]
+    times = [int(c[0]) for c in rates]
+    return times, opens, highs, lows, closes
 
-        if result is None:
+
+def detect_crt_daily_bias(mt5, broker_symbol):
+    """
+    Candle Range Theory (CRT) daily directional bias derived from H1 candles:
+    - Looks at recent H1 candle ranges and liquidity sweeps + range expansion direction.
+    """
+    h1_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_H1, 0, 36)
+    if h1_rates is None or len(h1_rates) < 12:
+        return {"bias": "NEUTRAL", "reason": "Insufficient H1 candles for CRT", "confidence": 0}
+
+    _, opens, highs, lows, closes = unpack_candles(h1_rates)
+
+    ref_high = max(highs[-9:-1])
+    ref_low = min(lows[-9:-1])
+    prev_h = highs[-2]
+    prev_l = lows[-2]
+    prev_c = closes[-2]
+    prev_o = opens[-2]
+
+    bullish_crt_sweep = (prev_l < ref_low or lows[-3] < ref_low) and prev_c > ref_low and prev_c >= prev_o
+    bearish_crt_sweep = (prev_h > ref_high or highs[-3] > ref_high) and prev_c < ref_high and prev_c <= prev_o
+
+    net_move = closes[-2] - closes[-7]
+    avg_h1_span = sum(highs[-15:-1][i] - lows[-15:-1][i] for i in range(14)) / 14.0
+
+    if bullish_crt_sweep or (net_move > avg_h1_span * 0.6 and prev_c > prev_o):
+        return {
+            "bias": "BUY",
+            "reason": "H1 CRT bullish liquidity sweep / range expansion",
+            "confidence": 85 if bullish_crt_sweep else 75
+        }
+
+    if bearish_crt_sweep or (net_move < -avg_h1_span * 0.6 and prev_c < prev_o):
+        return {
+            "bias": "SELL",
+            "reason": "H1 CRT bearish liquidity sweep / range expansion",
+            "confidence": 85 if bearish_crt_sweep else 75
+        }
+
+    return {"bias": "NEUTRAL", "reason": "Inside H1 CRT range without clear directional sweep", "confidence": 50}
+
+
+def detect_htf_poi(mt5, broker_symbol, crt_bias="NEUTRAL"):
+    """
+    Scans H1 candles for an active HTF POI (OB + FVG) and an opposing HTF POI/liquidity target.
+    """
+    h1_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_H1, 0, 48)
+    if h1_rates is None or len(h1_rates) < 20:
+        return None
+
+    _, opens, highs, lows, closes = unpack_candles(h1_rates)
+    current_price = closes[-1]
+
+    bullish_pois = []
+    bearish_pois = []
+
+    for i in range(len(closes) - 4, 3, -1):
+        if closes[i] < opens[i] and lows[i + 2] > highs[i]:
+            bullish_pois.append({
+                "low": lows[i],
+                "high": max(opens[i], lows[i + 2]),
+                "mid": (lows[i] + max(opens[i], lows[i + 2])) / 2.0
+            })
+        if closes[i] > opens[i] and highs[i + 2] < lows[i]:
+            bearish_pois.append({
+                "low": min(opens[i], highs[i + 2]),
+                "high": highs[i],
+                "mid": (min(opens[i], highs[i + 2]) + highs[i]) / 2.0
+            })
+
+    allow_buy = crt_bias in ("BUY", "NEUTRAL")
+    allow_sell = crt_bias in ("SELL", "NEUTRAL")
+
+    if allow_buy:
+        for poi in bullish_pois:
+            if poi["low"] <= current_price <= poi["high"]:
+                above_targets = [p["mid"] for p in bearish_pois if p["mid"] > current_price * 1.001]
+                recent_high = max(highs[-24:-1])
+                htf_target = max(above_targets) if above_targets else recent_high
+                if htf_target > current_price:
+                    return {
+                        "bias": "BUY",
+                        "poi_low": poi["low"],
+                        "poi_high": poi["high"],
+                        "htf_target": htf_target,
+                        "confidence": 85
+                    }
+
+    if allow_sell:
+        for poi in bearish_pois:
+            if poi["low"] <= current_price <= poi["high"]:
+                below_targets = [p["mid"] for p in bullish_pois if p["mid"] < current_price * 0.999]
+                recent_low = min(lows[-24:-1])
+                htf_target = min(below_targets) if below_targets else recent_low
+                if htf_target < current_price:
+                    return {
+                        "bias": "SELL",
+                        "poi_low": poi["low"],
+                        "poi_high": poi["high"],
+                        "htf_target": htf_target,
+                        "confidence": 85
+                    }
+
+    return None
+
+
+def evaluate_ltf_smc_entry(mt5, broker_symbol, htf_poi, crt_bias):
+    """
+    Confirms M15 BOS + FVG with a TIGHT M15 stop loss and a LARGER HTF POI target (min 1:2 RR).
+    """
+    m15_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M15, 0, 30)
+    if m15_rates is None or len(m15_rates) < 25:
+        return None
+
+    _, _, highs, lows, closes = unpack_candles(m15_rates)
+    sym_info = mt5.symbol_info(broker_symbol)
+    if not sym_info:
+        return None
+
+    tight_buffer = 10 * sym_info.point
+    entry_price = closes[-2]
+    htf_target = htf_poi["htf_target"]
+
+    strong_swing_high = max(highs[-20:-5])
+    strong_swing_low = min(lows[-20:-5])
+
+    recent_bos_bullish = any(c > strong_swing_high for c in closes[-5:-1])
+    recent_bos_bearish = any(c < strong_swing_low for c in closes[-5:-1])
+
+    fvg_bullish = lows[-2] > highs[-4]
+    fvg_bearish = highs[-2] < lows[-4]
+
+    if htf_poi["bias"] == "BUY" and fvg_bullish and recent_bos_bullish:
+        tight_sl = min(lows[-4:-1]) - tight_buffer
+        risk = entry_price - tight_sl
+        reward = htf_target - entry_price
+        if risk > 0 and reward >= risk * 2.0:
+            return {
+                "action": "BUY",
+                "entry": entry_price,
+                "sl": tight_sl,
+                "tp": htf_target,
+                "rationale": (
+                    f"CRT:{crt_bias} | H1 POI -> HTF TP {round(htf_target, sym_info.digits)} | "
+                    f"Tight M15 SL {round(tight_sl, sym_info.digits)}"
+                )
+            }
+
+    if htf_poi["bias"] == "SELL" and fvg_bearish and recent_bos_bearish:
+        tight_sl = max(highs[-4:-1]) + tight_buffer
+        risk = tight_sl - entry_price
+        reward = entry_price - htf_target
+        if risk > 0 and reward >= risk * 2.0:
+            return {
+                "action": "SELL",
+                "entry": entry_price,
+                "sl": tight_sl,
+                "tp": htf_target,
+                "rationale": (
+                    f"CRT:{crt_bias} | H1 POI -> HTF TP {round(htf_target, sym_info.digits)} | "
+                    f"Tight M15 SL {round(tight_sl, sym_info.digits)}"
+                )
+            }
+
+    return None
+            # --- 5-MIN DISCOVERY LAB & 14-DAY SHADOW VALIDATOR (1:10 & 1:50 RR) ---
+CANDIDATE_PATTERNS = [
+    {"id": "SWEEP_FVG_10R", "rr": 10.0, "sweep_lookback": 12, "impulse_mult": 1.8},
+    {"id": "SWEEP_FVG_50R", "rr": 50.0, "sweep_lookback": 20, "impulse_mult": 2.4},
+    {"id": "HTF_OB_EXPANSION_10R", "rr": 10.0, "sweep_lookback": 8, "impulse_mult": 1.6},
+    {"id": "HTF_OB_EXPANSION_50R", "rr": 50.0, "sweep_lookback": 15, "impulse_mult": 2.2},
+]
+
+
+def check_candidate_pattern_signal(rates, pattern_cfg):
+    """Evaluates historical/live candles for high-RR institutional sweep + expansion setups."""
+    if rates is None or len(rates) < 35:
+        return None
+    _, _, highs, lows, closes = unpack_candles(rates)
+    lb = pattern_cfg["sweep_lookback"]
+    rr = pattern_cfg["rr"]
+    mult = pattern_cfg["impulse_mult"]
+
+    avg_range = sum(highs[-25:-5][i] - lows[-25:-5][i] for i in range(20)) / 20.0
+    if avg_range <= 0:
+        return None
+
+    last_range = highs[-2] - lows[-2]
+    prior_low = min(lows[-lb - 3:-3])
+    prior_high = max(highs[-lb - 3:-3])
+
+    if lows[-3] < prior_low and closes[-3] > prior_low and last_range >= avg_range * mult and lows[-2] > highs[-4]:
+        entry = closes[-2]
+        sl = lows[-3] - (avg_range * 0.15)
+        risk = entry - sl
+        if risk > 0:
+            return {"action": "BUY", "entry": entry, "sl": sl, "tp": entry + (risk * rr), "rr": rr}
+
+    if highs[-3] > prior_high and closes[-3] < prior_high and last_range >= avg_range * mult and highs[-2] < lows[-4]:
+        entry = closes[-2]
+        sl = highs[-3] + (avg_range * 0.15)
+        risk = sl - entry
+        if risk > 0:
+            return {"action": "SELL", "entry": entry, "sl": sl, "tp": entry - (risk * rr), "rr": rr}
+
+    return None
+
+
+def run_5min_discovery_and_shadow_test(mt5, state):
+    """
+    Runs every 5 minutes WITHOUT placing live trades:
+    1. Scans deep candle history for 1:10 and 1:50 RR patterns.
+    2. Tracks shadow predictions over 14 days.
+    3. Promotes patterns with >= 90% accuracy after >= 14 days (minimum 10 resolved trades).
+    """
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    state["last_5m_scan"] = now_iso
+
+    for base_symbol in BASE_SYMBOLS:
+        broker_symbol = f"{base_symbol}{SYMBOL_SUFFIX}"
+        if not mt5.symbol_select(broker_symbol, True):
             continue
 
-        if result.retcode == mt5.TRADE_RETCODE_DONE:
-            return {
-                "success": True,
-                "order": result.order,
-                "price": result.price,
-                "comment": result.comment
-            }
+        hist_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M5, 0, 1500)
+        tick = mt5.symbol_info_tick(broker_symbol)
+        if hist_rates is None or len(hist_rates) < 100 or not tick:
+            continue
 
-        if result.retcode != 10030:
-            return {
-                "success": False,
-                "retcode": result.retcode,
-                "comment": result.comment
-            }
+        for pred in state["shadow_predictions"]:
+            if pred["status"] != "OPEN" or pred["symbol"] != broker_symbol:
+                continue
+            price = float(tick.bid) if pred["action"] == "BUY" else float(tick.ask)
+            if pred["action"] == "BUY":
+                if price >= pred["tp"]:
+                    pred["status"] = "WIN"
+                    pred["resolved_at"] = now_iso
+                elif price <= pred["sl"]:
+                    pred["status"] = "LOSS"
+                    pred["resolved_at"] = now_iso
+            else:
+                if price <= pred["tp"]:
+                    pred["status"] = "WIN"
+                    pred["resolved_at"] = now_iso
+                elif price >= pred["sl"]:
+                    pred["status"] = "LOSS"
+                    pred["resolved_at"] = now_iso
 
-    return {"success": False, "error": f"Order rejected by MT5: {mt5.last_error()}"}
+        for pat in CANDIDATE_PATTERNS:
+            pat_key = f"{pat['id']}_{broker_symbol}"
+            if pat_key not in state["discovered_strategies"]:
+                state["discovered_strategies"][pat_key] = {
+                    "pattern_id": pat["id"],
+                    "symbol": broker_symbol,
+                    "rr": pat["rr"],
+                    "created_at": now_iso,
+                    "active_live": False,
+                    "wins": 0,
+                    "losses": 0,
+                    "win_rate": 0.0
+                }
+
+            already_tracking = any(
+                p["status"] == "OPEN" and p["pat_key"] == pat_key
+                for p in state["shadow_predictions"]
+            )
+            if not already_tracking:
+                sig = check_candidate_pattern_signal(hist_rates[-60:], pat)
+                if sig:
+                    state["shadow_predictions"].append({
+                        "pat_key": pat_key,
+                        "pattern_id": pat["id"],
+                        "symbol": broker_symbol,
+                        "action": sig["action"],
+                        "entry": sig["entry"],
+                        "sl": sig["sl"],
+                        "tp": sig["tp"],
+                        "rr": sig["rr"],
+                        "opened_at": now_iso,
+                        "resolved_at": None,
+                        "status": "OPEN"
+                    })
+                    log_event(
+                        "INFO",
+                        "DISCOVERY_SHADOW",
+                        f"New 1:{int(sig['rr'])} shadow prediction logged for {pat_key}",
+                        {"action": sig["action"], "entry": sig["entry"], "tp": sig["tp"]}
+                    )
+
+            strat = state["discovered_strategies"][pat_key]
+            resolved = [p for p in state["shadow_predictions"] if p["pat_key"] == pat_key and p["status"] in ("WIN", "LOSS")]
+            wins = sum(1 for p in resolved if p["status"] == "WIN")
+            losses = sum(1 for p in resolved if p["status"] == "LOSS")
+            total = wins + losses
+            win_rate = round((wins / total) * 100.0, 2) if total > 0 else 0.0
+
+            strat["wins"] = wins
+            strat["losses"] = losses
+            strat["win_rate"] = win_rate
+
+            created_dt = datetime.fromisoformat(strat["created_at"])
+            days_tested = (now - created_dt).total_seconds() / 86400.0
+
+            if not strat["active_live"] and days_tested >= 14.0 and total >= 10 and win_rate >= 90.0:
+                strat["active_live"] = True
+                log_event(
+                    "INFO",
+                    "STRATEGY_PROMOTED",
+                    f"{pat_key} passed 14-day shadow validation ({win_rate}% accuracy) and is now LIVE!",
+                    {"rr": strat["rr"], "wins": wins, "losses": losses}
+                )
+
+
+# --- ACTIVE TRADE GUARDIAN (SL SWEEP RE-ENTRY + H1 POI TP EXTENSION) ---
+def monitor_active_trades_and_reentries(mt5, state):
+    """
+    Runs every 5 minutes to watch open trades and recently swept SL setups:
+    1. Extends TP when an H1 candle closes on an aligned HTF POI with >= 80% confidence.
+    2. Re-enters once if a recent EA trade was stopped via SL sweep while bias still holds.
+    """
+    now = datetime.now(timezone.utc)
+    guardian = state["guardian_memory"]
+
+    for base_symbol in BASE_SYMBOLS:
+        broker_symbol = f"{base_symbol}{SYMBOL_SUFFIX}"
+        if not mt5.symbol_select(broker_symbol, True):
+            continue
+
+        open_positions = get_open_ea_positions(mt5, broker_symbol)
+        crt_info = detect_crt_daily_bias(mt5, broker_symbol)
+        htf_poi = detect_htf_poi(mt5, broker_symbol, crt_info["bias"])
+        mem = guardian.get(broker_symbol, {})
+
+        if open_positions:
+            pos = open_positions[0]
+            direction = "BUY" if pos.type == mt5.POSITION_TYPE_BUY else "SELL"
+            mem["last_direction"] = direction
+            mem["last_sl"] = pos.sl
+            mem["last_tp"] = pos.tp
+            mem["active_ticket"] = pos.ticket
+            guardian[broker_symbol] = mem
+
+            if now.minute < 5 and htf_poi and htf_poi["bias"] == direction:
+                h1_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_H1, 0, 10)
+                if h1_rates is not None and len(h1_rates) >= 5:
+                    _, opens, _, _, closes = unpack_candles(h1_rates)
+                    aligned_close = (
+                        (closes[-2] > opens[-2] and direction == "BUY") or
+                        (closes[-2] < opens[-2] and direction == "SELL")
+                    )
+                    confidence = 88 if (aligned_close and crt_info["bias"] == direction) else (82 if aligned_close else 70)
+
+                    if confidence >= 80 and pos.tp > 0:
+                        current_span = abs(pos.tp - pos.price_open)
+                        extended_tp = (
+                            pos.tp + (current_span * 0.5)
+                            if direction == "BUY"
+                            else pos.tp - (current_span * 0.5)
+                        )
+                        should_extend = (
+                            (direction == "BUY" and extended_tp > pos.tp) or
+                            (direction == "SELL" and extended_tp < pos.tp)
+                        )
+                        if should_extend and modify_position_sl_tp(mt5, pos, pos.sl, extended_tp):
+                            log_event(
+                                "INFO",
+                                "GUARDIAN_TP_EXTEND",
+                                f"H1 candle closed on HTF POI ({confidence}% conf) -> Extended TP on {broker_symbol}",
+                                {"ticket": pos.ticket, "old_tp": pos.tp, "new_tp": extended_tp}
+                            )
+                            mem["last_tp"] = extended_tp
+                            guardian[broker_symbol] = mem
+
+        elif mem.get("active_ticket") and is_market_open():
+            closed_ticket = mem.pop("active_ticket")
+            reentries = mem.get("reentries_count", 0)
+            last_dir = mem.get("last_direction")
+            last_sl = mem.get("last_sl")
+            last_tp = mem.get("last_tp")
+
+            deals = mt5.history_deals_get(now - timedelta(minutes=20), now)
+            sl_swept = False
+            if deals:
+                for d in deals:
+                    if d.magic == MAGIC_NUMBER and d.symbol == broker_symbol and getattr(d, "reason", None) == 4:
+                        sl_swept = True
+                        break
+
+            bias_still_valid = (crt_info["bias"] == last_dir) or (htf_poi and htf_poi["bias"] == last_dir)
+            if sl_swept and reentries < 1 and bias_still_valid and last_sl and last_tp:
+                tick = mt5.symbol_info_tick(broker_symbol)
+                sym_info = mt5.symbol_info(broker_symbol)
+                if tick and sym_info:
+                    buffer = 15 * sym_info.point
+                    new_sl = (
+                        float(tick.bid) - buffer
+                        if last_dir == "BUY"
+                        else float(tick.ask) + buffer
+                    )
+                    res = send_headway_mt5_trade(
+                        mt5,
+                        broker_symbol,
+                        last_dir,
+                        new_sl,
+                        last_tp,
+                        comment="CRT SMC SL-Sweep ReEntry"
+                    )
+                    mem["reentries_count"] = reentries + 1
+                    guardian[broker_symbol] = mem
+                    log_event(
+                        "INFO",
+                        "GUARDIAN_REENTRY",
+                        f"SL sweep detected on ticket {closed_ticket}; re-entered {last_dir} on {broker_symbol}",
+                        {"new_sl": new_sl, "tp": last_tp, "result": res}
+                    )
+            else:
+                mem["reentries_count"] = 0
+                guardian[broker_symbol] = mem
+    # --- BACKGROUND SCANNERS (5-MIN WATCHDOG + 15-MIN EXECUTION) ---
+def five_minute_market_watch():
+    """Runs every 5 minutes: updates discovery lab, shadow predictions, and active trade guardian."""
+    if not scan_lock.acquire(blocking=False):
+        return
+    mt5 = None
+    try:
+        mt5 = connect_and_login()
+        state = load_state()
+        run_5min_discovery_and_shadow_test(mt5, state)
+        monitor_active_trades_and_reentries(mt5, state)
+        save_state(state)
+    except Exception as e:
+        log_event("ERROR", "WATCH_5M", f"5-minute market watch error: {e}")
+    finally:
+        close_mt5(mt5)
+        scan_lock.release()
 
 
 def background_scan_and_trade():
-    """Scans all configured symbols on M15 for BOS + FVG setups and executes trades."""
+    """
+    Runs at the normal 15-minute execution cadence during market hours:
+    1. Checks CRT daily bias from H1 structure.
+    2. Executes Strategy 1: HTF POI (H1) -> Larger HTF TP + Tight M15 LTF Entry/SL.
+    3. Executes Strategy 2+: Any discovered 1:10 / 1:50 strategy that passed 14 days at >= 90% accuracy.
+    """
     if not scan_lock.acquire(blocking=False):
-        print("Scan already in progress, skipping overlapping run.", flush=True)
+        log_event("WARN", "SCAN_15M", "Scan already in progress, skipping overlapping run.")
         return
 
     mt5 = None
     try:
-        print(f"--- SMC Scan Started at {datetime.now(timezone.utc)} ---", flush=True)
-        mt5 = get_mt5()
-
-        if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER, timeout=60000):
-
-            print(f"MT5 Login Failed: {mt5.last_error()}", flush=True)
-            return
+        log_event("INFO", "SCAN_15M", "--- CRT + HTF/LTF SMC + Promoted Lab Scan Started ---")
+        mt5 = connect_and_login()
+        state = load_state()
 
         for base_symbol in BASE_SYMBOLS:
             broker_symbol = f"{base_symbol}{SYMBOL_SUFFIX}"
             try:
                 if not mt5.symbol_select(broker_symbol, True):
-                    print(f"[{broker_symbol}] Symbol not found on broker.", flush=True)
+                    log_event("WARN", "SYMBOL", f"{broker_symbol} not found on broker.")
                     continue
 
                 if has_open_position(mt5, broker_symbol):
-                    print(f"[{broker_symbol}] Active EA position already open. Skipping.", flush=True)
+                    log_event("INFO", "SCAN_15M", f"{broker_symbol} already has an active EA position.")
                     continue
 
-                rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M15, 0, 30)
-                if rates is None or len(rates) < 25:
-                    print(f"[{broker_symbol}] Insufficient M15 candles.", flush=True)
-                    continue
+                crt_info = detect_crt_daily_bias(mt5, broker_symbol)
+                log_event("INFO", "CRT_BIAS", f"{broker_symbol} CRT bias: {crt_info['bias']}", {"reason": crt_info["reason"]})
 
-                # Candle tuple indices: 2=high, 3=low, 4=close
-                highs = [float(candle[2]) for candle in rates]
-                lows = [float(candle[3]) for candle in rates]
-                closes = [float(candle[4]) for candle in rates]
+                htf_poi = detect_htf_poi(mt5, broker_symbol, crt_info["bias"])
+                if htf_poi:
+                    smc_setup = evaluate_ltf_smc_entry(mt5, broker_symbol, htf_poi, crt_info["bias"])
+                    if smc_setup:
+                        log_trade_to_console(
+                            broker_symbol,
+                            smc_setup["action"],
+                            smc_setup["entry"],
+                            smc_setup["sl"],
+                            smc_setup["tp"],
+                            smc_setup["rationale"]
+                        )
+                        res = send_headway_mt5_trade(
+                            mt5,
+                            broker_symbol,
+                            smc_setup["action"],
+                            smc_setup["sl"],
+                            smc_setup["tp"],
+                            comment="CRT HTF-LTF SMC"
+                        )
+                        log_event("INFO", "EXECUTION", f"{broker_symbol} SMC execution result", res)
+                        continue
 
-                # Prior swing structure (excluding the last 5 candles)
-                strong_swing_high = max(highs[-20:-5])
-                strong_swing_low = min(lows[-20:-5])
+                m5_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M5, 0, 60)
+                for pat in CANDIDATE_PATTERNS:
+                    pat_key = f"{pat['id']}_{broker_symbol}"
+                    strat_meta = state["discovered_strategies"].get(pat_key, {})
+                    if strat_meta.get("active_live"):
+                        sig = check_candidate_pattern_signal(m5_rates, pat)
+                        if sig:
+                            rationale = (
+                                f"Promoted Strategy {pat['id']} (1:{int(sig['rr'])} RR | "
+                                f"{strat_meta.get('win_rate')}% 14d WinRate)"
+                            )
+                            log_trade_to_console(
+                                broker_symbol, sig["action"], sig["entry"], sig["sl"], sig["tp"], rationale
+                            )
+                            res = send_headway_mt5_trade(
+                                mt5,
+                                broker_symbol,
+                                sig["action"],
+                                sig["sl"],
+                                sig["tp"],
+                                comment=f"LAB_{pat['id']}"
+                            )
+                            log_event("INFO", "EXECUTION", f"{broker_symbol} Promoted Strategy execution", res)
+                            break
 
-                # Recent Break of Structure within the last 4 closed candles
-                recent_bos_bullish = any(c > strong_swing_high for c in closes[-5:-1])
-                recent_bos_bearish = any(c < strong_swing_low for c in closes[-5:-1])
+            except Exception as sym_err:
+                log_event("ERROR", "SYMBOL_SCAN", f"Error scanning {broker_symbol}: {sym_err}")
 
-                # Fair Value Gap on the most recently closed 3-candle sequence (-4, -3, -2)
-                fvg_bullish = lows[-2] > highs[-4]
-                fvg_bearish = highs[-2] < lows[-4]
-
-                sym_info = mt5.symbol_info(broker_symbol)
-                protection_buffer = 25 * sym_info.point
-                entry_price = closes[-2]
-
-                if fvg_bullish and recent_bos_bullish:
-                    sl = min(lows[-5:-1]) - protection_buffer
-                    risk = entry_price - sl
-                    if risk > 0:
-                        tp = entry_price + (risk * 2)
-                        log_trade_to_console(broker_symbol, "BUY", entry_price, sl, tp, "SMC Bullish BOS + FVG")
-                        res = send_headway_mt5_trade(mt5, broker_symbol, "BUY", sl, tp)
-                        print(f"[{broker_symbol}] BUY Execution: {res}", flush=True)
-
-                elif fvg_bearish and recent_bos_bearish:
-                    sl = max(highs[-5:-1]) + protection_buffer
-                    risk = sl - entry_price
-                    if risk > 0:
-                        tp = entry_price - (risk * 2)
-                        log_trade_to_console(broker_symbol, "SELL", entry_price, sl, tp, "SMC Bearish BOS + FVG")
-                        res = send_headway_mt5_trade(mt5, broker_symbol, "SELL", sl, tp)
-                        print(f"[{broker_symbol}] SELL Execution: {res}", flush=True)
-                else:
-                    print(f"[{broker_symbol}] No synchronized BOS + FVG setup.", flush=True)
-
-            except Exception as e:
-                print(f"[{broker_symbol}] Scan Error: {e}", flush=True)
-
-        print("--- SMC Scan Concluded ---", flush=True)
+        save_state(state)
+        log_event("INFO", "SCAN_15M", "--- Multi-Strategy Scan Concluded ---")
     except Exception as e:
-        print(f"Bridge connection failed: {e}", flush=True)
+        log_event("ERROR", "BRIDGE", f"Bridge/Scan connection failed: {e}", {"trace": traceback.format_exc()})
     finally:
         close_mt5(mt5)
         scan_lock.release()
 
 
 def auto_scheduler_loop():
-    """Aligns scans with M15 candle closes (:00, :15, :30, :45 UTC)."""
+    """
+    Master 5-minute heartbeat:
+    - Every 5 minutes: runs Discovery Lab + Active Trade Guardian (no new primary entries).
+    - Every 15 minutes during market hours: runs the normal execution scan.
+    """
     time_module.sleep(35)
     while True:
         now = datetime.now(timezone.utc)
-        seconds_past_quarter = (now.minute % 15) * 60 + now.second
-        sleep_seconds = (900 - seconds_past_quarter) + 5
+        seconds_past_5m = (now.minute % 5) * 60 + now.second
+        sleep_seconds = (300 - seconds_past_5m) + 4
         time_module.sleep(sleep_seconds)
 
-        if is_market_open():
-            background_scan_and_trade()
-        else:
-            print(f"[{datetime.now(timezone.utc)}] Outside trading window (08:00-18:00 UTC) or weekend.", flush=True)
+        tick_now = datetime.now(timezone.utc)
+        five_minute_market_watch()
+
+        if tick_now.minute % 15 == 0:
+            if is_market_open():
+                background_scan_and_trade()
+            else:
+                log_event("INFO", "SCHEDULER", "Outside trading window (08:00-18:00 UTC Mon-Fri).")
 
 
 threading.Thread(target=auto_scheduler_loop, daemon=True).start()
 
 
+# --- AUTH & FLASK ENDPOINTS ---
 def is_authorized():
     """Validates API key passed via query string (?key=...) or X-API-Key header."""
     token = request.args.get("key") or request.headers.get("X-API-Key")
@@ -242,10 +797,109 @@ def is_authorized():
 
 @app.route("/", methods=["GET"])
 def status():
+    state = load_state()
+    promoted_count = sum(1 for s in state["discovered_strategies"].values() if s.get("active_live"))
     return jsonify({
         "status": "Headway MT5 Container Active",
         "market_open": is_market_open(),
-        "utc_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        "utc_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        "last_5m_scan": state.get("last_5m_scan"),
+        "promoted_strategies_live": promoted_count,
+        "open_shadow_predictions": sum(1 for p in state["shadow_predictions"] if p["status"] == "OPEN")
+    }), 200
+
+
+@app.route("/account", methods=["GET"])
+def account_status():
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    mt5 = None
+    try:
+        mt5 = connect_and_login()
+        info = mt5.account_info()
+        if not info:
+            return jsonify({"success": False, "error": "Unable to retrieve account_info"}), 500
+        return jsonify({
+            "success": True,
+            "login": info.login,
+            "server": info.server,
+            "currency": info.currency,
+            "balance": info.balance,
+            "equity": info.equity,
+            "margin": info.margin,
+            "free_margin": info.margin_free,
+            "profit": info.profit,
+            "leverage": info.leverage
+        }), 200
+    except Exception as e:
+        log_event("ERROR", "API_ACCOUNT", str(e))
+        return jsonify({"success": False, "error": str(e)}), 500
+    finally:
+        close_mt5(mt5)
+
+
+@app.route("/positions", methods=["GET"])
+def open_positions_route():
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    mt5 = None
+    try:
+        mt5 = connect_and_login()
+        positions = get_open_ea_positions(mt5)
+        state = load_state()
+        formatted = []
+        for p in positions:
+            formatted.append({
+                "ticket": p.ticket,
+                "symbol": p.symbol,
+                "type": "BUY" if p.type == mt5.POSITION_TYPE_BUY else "SELL",
+                "volume": p.volume,
+                "open_price": p.price_open,
+                "current_price": p.price_current,
+                "sl": p.sl,
+                "tp": p.tp,
+                "profit": p.profit,
+                "comment": p.comment
+            })
+        return jsonify({
+            "success": True,
+            "count": len(formatted),
+            "positions": formatted,
+            "guardian_memory": state.get("guardian_memory", {})
+        }), 200
+    except Exception as e:
+        log_event("ERROR", "API_POSITIONS", str(e))
+        return jsonify({"success": False, "error": str(e)}), 500
+    finally:
+        close_mt5(mt5)
+
+
+@app.route("/logs", methods=["GET"])
+def view_logs():
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    limit = min(int(request.args.get("limit", 50)), 250)
+    level_filter = request.args.get("level", "").upper()
+    logs = list(EVENT_LOGS)
+    if level_filter:
+        logs = [l for l in logs if l["level"] == level_filter]
+    return jsonify({
+        "success": True,
+        "count": len(logs[:limit]),
+        "logs": logs[:limit]
+    }), 200
+
+
+@app.route("/strategy-lab", methods=["GET"])
+def strategy_lab_status():
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    state = load_state()
+    return jsonify({
+        "success": True,
+        "last_5m_scan": state.get("last_5m_scan"),
+        "strategies": state.get("discovered_strategies", {}),
+        "recent_shadow_predictions": state.get("shadow_predictions", [])[-25:]
     }), 200
 
 
@@ -257,7 +911,7 @@ def auto_scan_all_pairs():
     if not is_market_open():
         return jsonify({
             "status": "Blocked",
-            "reason": "Outside trading hours (08:00-18:00 UTC) or weekend lock active."
+            "reason": "Outside trading hours (08:00-18:00 UTC) or weekend"
         }), 200
 
     threading.Thread(target=background_scan_and_trade, daemon=True).start()
@@ -274,26 +928,22 @@ def force_test_trade():
 
     mt5 = None
     try:
-        mt5 = get_mt5()
-        if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER, timeout=60000):
-
-            return jsonify({"success": False, "error": f"MT5 Login Failed: {mt5.last_error()}"}), 200
-
+        mt5 = connect_and_login()
         base_symbol = "BTCUSD"
         broker_symbol = f"{base_symbol}{SYMBOL_SUFFIX}"
         if not mt5.symbol_select(broker_symbol, True):
-            return jsonify({"success": False, "error": f"Symbol {broker_symbol} not found on Headway"}), 200
+            return jsonify({"success": False, "error": f"Symbol {broker_symbol} not found"}), 200
 
         tick = mt5.symbol_info_tick(broker_symbol)
         if not tick:
-            return jsonify({"success": False, "error": f"No live tick data for {broker_symbol}"}), 200
+            return jsonify({"success": False, "error": "No live tick data"}), 200
 
         entry_price = float(tick.ask)
         stop_loss = entry_price - 300.0
         take_profit = entry_price + 600.0
 
-        log_trade_to_console(broker_symbol, "BUY", entry_price, stop_loss, take_profit, "Manual Force Test Trade")
-        trade_result = send_headway_mt5_trade(mt5, broker_symbol, "BUY", stop_loss, take_profit)
+        log_trade_to_console(broker_symbol, "BUY", entry_price, stop_loss, take_profit, "Manual force-trade test")
+        trade_result = send_headway_mt5_trade(mt5, broker_symbol, "BUY", stop_loss, take_profit, comment="Force Test")
 
         return jsonify({
             "forced_symbol": broker_symbol,
@@ -303,6 +953,7 @@ def force_test_trade():
             "execution": trade_result
         }), 200
     except Exception as e:
+        log_event("ERROR", "FORCE_TRADE", str(e))
         return jsonify({"success": False, "error": str(e)}), 200
     finally:
         close_mt5(mt5)
@@ -310,3 +961,4 @@ def force_test_trade():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+              
