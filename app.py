@@ -439,6 +439,29 @@ CANDIDATE_PATTERNS = [
 ]
 
 
+def fetch_m5_history_with_fallback(mt5, broker_symbol, bar_counts=(6000, 3000, 2000)):
+    """Tries fetching M5 history starting at 6000 bars, falling back to 3000 then 2000 on error."""
+    for count in bar_counts:
+        try:
+            rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M5, 0, count)
+            if rates is not None and len(rates) >= 100:
+                return rates, count
+            log_event(
+                "WARN",
+                "HISTORY_FALLBACK",
+                f"{broker_symbol} returned insufficient bars at {count}; trying next fallback",
+                {"bars_returned": 0 if rates is None else len(rates), "requested": count}
+            )
+        except Exception as e:
+            log_event(
+                "WARN",
+                "HISTORY_FALLBACK",
+                f"{broker_symbol} failed fetching {count} bars ({e}); trying fallback",
+                {"requested": count}
+            )
+    return None, 0
+
+
 def check_candidate_pattern_signal(rates, pattern_cfg):
     """Evaluates historical/live candles for high-RR institutional sweep + expansion setups."""
     if rates is None or len(rates) < 35:
@@ -476,7 +499,7 @@ def check_candidate_pattern_signal(rates, pattern_cfg):
 def run_5min_discovery_and_shadow_test(mt5, state):
     """
     Runs every 5 minutes WITHOUT placing live trades:
-    1. Scans deep candle history for 1:10 and 1:50 RR patterns.
+    1. Scans M5 candle history (6000 -> 3000 -> 2000 fallback) for 1:10 and 1:50 RR patterns.
     2. Tracks shadow predictions over 14 days.
     3. Promotes patterns with >= 90% accuracy after >= 14 days (minimum 10 resolved trades).
     """
@@ -489,9 +512,9 @@ def run_5min_discovery_and_shadow_test(mt5, state):
         if not mt5.symbol_select(broker_symbol, True):
             continue
 
-        hist_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M5, 0, 1500)
+        hist_rates, used_bars = fetch_m5_history_with_fallback(mt5, broker_symbol, (6000, 3000, 2000))
         tick = mt5.symbol_info_tick(broker_symbol)
-        if hist_rates is None or len(hist_rates) < 100 or not tick:
+        if hist_rates is None or not tick:
             continue
 
         for pred in state["shadow_predictions"]:
@@ -524,15 +547,18 @@ def run_5min_discovery_and_shadow_test(mt5, state):
                     "active_live": False,
                     "wins": 0,
                     "losses": 0,
-                    "win_rate": 0.0
+                    "win_rate": 0.0,
+                    "last_bars_used": used_bars
                 }
+            else:
+                state["discovered_strategies"][pat_key]["last_bars_used"] = used_bars
 
             already_tracking = any(
                 p["status"] == "OPEN" and p["pat_key"] == pat_key
                 for p in state["shadow_predictions"]
             )
             if not already_tracking:
-                sig = check_candidate_pattern_signal(hist_rates[-60:], pat)
+                sig = check_candidate_pattern_signal(hist_rates[-300:], pat)
                 if sig:
                     state["shadow_predictions"].append({
                         "pat_key": pat_key,
@@ -551,7 +577,7 @@ def run_5min_discovery_and_shadow_test(mt5, state):
                         "INFO",
                         "DISCOVERY_SHADOW",
                         f"New 1:{int(sig['rr'])} shadow prediction logged for {pat_key}",
-                        {"action": sig["action"], "entry": sig["entry"], "tp": sig["tp"]}
+                        {"action": sig["action"], "entry": sig["entry"], "tp": sig["tp"], "bars_used": used_bars}
                     )
 
             strat = state["discovered_strategies"][pat_key]
@@ -992,4 +1018,4 @@ def force_test_trade():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-              
+            
