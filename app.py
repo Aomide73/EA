@@ -983,9 +983,16 @@ def force_test_trade():
     if not is_authorized():
         return jsonify({"error": "Unauthorized"}), 401
 
+    if not ACCOUNT_ID or not PASSWORD:
+        return jsonify({
+            "success": False,
+            "error": "MT5_ACCOUNT_ID or MT5_PASSWORD is missing in environment variables"
+        }), 200
+
     mt5 = None
     try:
-        mt5 = connect_and_login()
+        log_event("INFO", "FORCE_TRADE", "Starting force-trade MT5 connection...")
+        mt5 = connect_and_login(retries=1, retry_delay=1)
         base_symbol = "BTCUSD"
         broker_symbol = f"{base_symbol}{SYMBOL_SUFFIX}"
         if not mt5.symbol_select(broker_symbol, True):
@@ -1014,8 +1021,7 @@ def force_test_trade():
         return jsonify({"success": False, "error": str(e)}), 200
     finally:
         close_mt5(mt5)
-
-
+        
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-            
+           
