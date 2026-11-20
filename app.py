@@ -97,14 +97,45 @@ def get_mt5():
     return mt5
 
 
-def connect_and_login():
-    """Connects to mt5linux and logs into the MT5 terminal cleanly."""
-    mt5 = get_mt5()
-    if not mt5.initialize(path=MT5_PATH, login=ACCOUNT_ID, password=PASSWORD, server=SERVER, timeout=60000):
-        err = mt5.last_error()
-        close_mt5(mt5)
-        raise RuntimeError(f"MT5 Login Failed: {err}")
-    return mt5
+def connect_and_login(retries=3, retry_delay=4):
+    """Connects to mt5linux and logs into the MT5 terminal with IPC timeout retries."""
+    last_err = None
+    for attempt in range(1, retries + 1):
+        mt5 = None
+        try:
+            mt5 = get_mt5()
+            logged_in = mt5.initialize(
+                path=MT5_PATH,
+                login=ACCOUNT_ID,
+                password=PASSWORD,
+                server=SERVER,
+                timeout=90000
+            )
+            if logged_in:
+                return mt5
+
+            last_err = mt5.last_error()
+            close_mt5(mt5)
+            log_event(
+                "WARN",
+                "MT5_INIT",
+                f"MT5 initialize attempt {attempt}/{retries} failed: {last_err}",
+                {"attempt": attempt}
+            )
+        except Exception as e:
+            last_err = str(e)
+            close_mt5(mt5)
+            log_event(
+                "WARN",
+                "MT5_INIT",
+                f"MT5 connection attempt {attempt}/{retries} raised: {last_err}",
+                {"attempt": attempt}
+            )
+
+        if attempt < retries:
+            time_module.sleep(retry_delay * attempt)
+
+    raise RuntimeError(f"MT5 Login Failed after {retries} attempts: {last_err}")
 
 
 def close_mt5(mt5):
