@@ -4,6 +4,11 @@ export DISPLAY=:99
 export WINEPREFIX=/root/.wine
 export WINEARCH=win64
 
+MT5_DIR="/root/.wine/drive_c/Program Files/MetaTrader 5"
+MT5_EXE="$MT5_DIR/terminal64.exe"
+CFG_WIN='C:\Program Files\MetaTrader 5\mt5_config.ini'
+WIN_PY_DIR="/root/.wine/drive_c/Python310"
+
 echo "Starting minimal virtual display (Xvfb)..."
 Xvfb :99 -screen 0 1024x768x16 -nolisten tcp &
 sleep 2
@@ -11,7 +16,6 @@ sleep 2
 echo "Bootstrapping Wine server..."
 WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u >/tmp/wineboot.log 2>&1 || true
 wineserver -w 2>/dev/null || true
-cat /tmp/wineboot.log 2>&1 || true
 
 if [ -f /app/mt5_config.ini ]; then
   cp -f /app/mt5_config.ini "$MT5_DIR/mt5_config.ini"
@@ -23,14 +27,16 @@ echo "Starting MetaTrader 5..."
 wine "$MT5_EXE" /portable "/config:$CFG_WIN" >/tmp/mt5_stdout.log 2>&1 &
 sleep 15
 
-echo "=== TMP MT5LINUX CHECK ==="
-ls -la /tmp/mt5linux 2>&1 || echo "NO_TMP_MT5LINUX"
+echo "Enabling site-packages and installing pip, rpyc, and MetaTrader5..."
+if [ -f "$WIN_PY_DIR/python310._pth" ]; then
+  sed -i 's/^#import site/import site/' "$WIN_PY_DIR/python310._pth"
+fi
 
-echo "=== WINE PYTHON DIRECT CHECK ==="
-wine 'C:\Python310\python.exe' -c "import sys; print('WINE_PY_VER:', sys.version)" 2>&1 || true
+if ! wine 'C:\Python310\python.exe' -m pip --version >/dev/null 2>&1; then
+  python3 -c "import urllib.request; urllib.request.urlretrieve('https://bootstrap.pypa.io/get-pip.py', '/tmp/get-pip.py')"
+  wine 'C:\Python310\python.exe' Z:\\tmp\\get-pip.py --no-warn-script-location 2>&1 || true
+fi
 
-echo "Bootstrapping pip and installing rpyc + MetaTrader5 in Windows Python..."
-wine 'C:\Python310\python.exe' -m ensurepip --upgrade --default-pip 2>&1 || true
 wine 'C:\Python310\python.exe' -m pip install --no-cache-dir --no-warn-script-location rpyc MetaTrader5 2>&1 || true
 
 echo "Starting mt5linux bridge..."
