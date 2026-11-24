@@ -25,17 +25,10 @@ RUN dpkg --add-architecture i386 && \
 RUN wget --tries=10 --retry-connrefused --waitretry=3 --continue \
         https://www.python.org/ftp/python/3.10.11/python-3.10.11-amd64.exe \
         -O /tmp/python-installer.exe && \
-    Xvfb :99 -screen 0 1024x768x16 -nolisten tcp & \
-    XVFB_PID=$! && \
-    sleep 2 && \
-    wineboot -u && \
-    wineserver -p && \
-    wine /tmp/python-installer.exe /quiet InstallAllUsers=1 TargetDir=C:\Python310 PrependPath=1 Include_test=0 && \
-    wineserver -w && \
-    wine C:\\Python310\\python.exe -m pip install --no-cache-dir MetaTrader5 && \
-    wineserver -k || true && \
-    kill $XVFB_PID 2>/dev/null || true && \
-    rm -f /tmp/python-installer.exe
+    timeout 120 xvfb-run -a wineboot --init || true && \
+    timeout 300 xvfb-run -a wine /tmp/python-installer.exe /quiet InstallAllUsers=1 TargetDir='C:\Python310' PrependPath=1 Include_test=0 && \
+    rm -f /tmp/python-installer.exe && \
+    timeout 300 xvfb-run -a wine 'C:\Python310\python.exe' -m pip install --no-cache-dir MetaTrader5
 
 WORKDIR /app
 
@@ -47,7 +40,7 @@ RUN cat /tmp/terminal64.zip.* > /tmp/terminal64.zip && \
     rm -f /tmp/terminal64.zip.* && \
     mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5" && \
     unzip -q /tmp/terminal64.zip -d "/root/.wine/drive_c/Program Files/MetaTrader 5/" && \
-    rm /tmp/terminal64.zip
+    rm -f /tmp/terminal64.zip
 
 COPY . /app
 RUN chmod +x /app/start.sh
