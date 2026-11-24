@@ -28,7 +28,8 @@ python3 -m mt5linux --help 2>&1 || true
 
 echo "Starting mt5linux bridge..."
 rm -f /tmp/mt5linux.log
-python3 -m mt5linux -p 18812 >/tmp/mt5linux.log 2>&1 &
+python3 -m mt5linux -p 18812 -w wine /root/.wine/drive_c/Python310/python.exe >/tmp/mt5linux.log 2>&1 &
+
 MT5LINUX_PID=$!
 sleep 4
 
