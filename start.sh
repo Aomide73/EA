@@ -13,12 +13,6 @@ echo "Starting minimal virtual display (Xvfb)..."
 Xvfb :99 -screen 0 1024x768x16 -nolisten tcp &
 sleep 2
 
-if [ -f /root/.wine/drive_c/Python310/get-pip.py ] && ! wine 'C:\Python310\python.exe' -m pip --version >/dev/null 2>&1; then
-  echo "Bootstrapping pip and MetaTrader5 inside Wine Python..."
-  wine 'C:\Python310\python.exe' 'C:\Python310\get-pip.py' --no-warn-script-location >/tmp/wine_pip_bootstrap.log 2>&1 || true
-  wine 'C:\Python310\python.exe' -m pip install --no-cache-dir MetaTrader5 >>/tmp/wine_pip_bootstrap.log 2>&1 || true
-fi
-
 if [ -f /app/mt5_config.ini ]; then
   cp -f /app/mt5_config.ini "$MT5_DIR/mt5_config.ini"
 elif [ -f /app/mt5_config.ini.txt ]; then
@@ -43,9 +37,7 @@ echo "[DIAG] mt5_stdout.log:"
 cat /tmp/mt5_stdout.log 2>/dev/null || echo "NO_MT5_STDOUT"
 echo "[DIAG] mt5linux.log:"
 cat /tmp/mt5linux.log 2>/dev/null || echo "NO_MT5LINUX_LOG"
-echo "[DIAG] wine_pip_bootstrap.log:"
-cat /tmp/wine_pip_bootstrap.log 2>/dev/null || echo "NO_WINE_PIP_LOG"
-ls -la /root/.wine/drive_c/Python310/ 2>/dev/null || echo "NO_WINE_PYTHON310"
+ls -la /root/.wine/drive_c/Python310/Lib/site-packages/MetaTrader5 2>/dev/null || echo "NO_WIN_MT5_PKG"
 
 echo "Starting Gunicorn..."
 exec gunicorn app:app --bind 0.0.0.0:${PORT:-8080} --workers 1 --threads 4 --timeout 120
