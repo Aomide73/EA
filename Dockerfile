@@ -22,16 +22,19 @@ RUN dpkg --add-architecture i386 && \
     apt-get install -y --install-recommends winehq-stable && \
     rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /root/.wine/drive_c/Python310 && \
+RUN mkdir -p /root/.wine/drive_c/Python310/Lib/site-packages && \
     wget --tries=10 --retry-connrefused --waitretry=3 --continue \
         https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip \
         -O /tmp/python-embed.zip && \
     unzip -q /tmp/python-embed.zip -d /root/.wine/drive_c/Python310 && \
     rm -f /tmp/python-embed.zip && \
     sed -i 's/^#import site/import site/' /root/.wine/drive_c/Python310/python310._pth && \
-    wget --tries=10 --retry-connrefused --waitretry=3 --continue \
-        https://bootstrap.pypa.io/get-pip.py \
-        -O /root/.wine/drive_c/Python310/get-pip.py
+    pip3 download --only-binary=:all: --platform win_amd64 --python-version 3.10 \
+        -d /tmp/win_wheels MetaTrader5 && \
+    for whl in /tmp/win_wheels/*.whl; do \
+        unzip -q -o "$whl" -d /root/.wine/drive_c/Python310/Lib/site-packages; \
+    done && \
+    rm -rf /tmp/win_wheels
 
 WORKDIR /app
 
@@ -43,7 +46,7 @@ RUN cat /tmp/terminal64.zip.* > /tmp/terminal64.zip && \
     rm -f /tmp/terminal64.zip.* && \
     mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5" && \
     unzip -q /tmp/terminal64.zip -d "/root/.wine/drive_c/Program Files/MetaTrader 5/" && \
-    rm /tmp/terminal64.zip
+    rm -f /tmp/terminal64.zip
 
 COPY . /app
 RUN chmod +x /app/start.sh
