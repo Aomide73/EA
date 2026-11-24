@@ -24,8 +24,15 @@ wine "$MT5_EXE" /portable "/config:$CFG_WIN" >/tmp/mt5_stdout.log 2>&1 &
 sleep 15
 
 echo "Starting mt5linux bridge..."
-python3 -m mt5linux -p 18812 -w wine "$WINE_PY" >/tmp/mt5linux.log 2>&1 &
-sleep 3
+python3 -m mt5linux -p 18812 -w wine /root/.wine/drive_c/Python310/python.exe >/tmp/mt5linux.log 2>&1 &
+MT5LINUX_PID=$!
+sleep 4
+
+echo "=== ACTUAL /tmp/mt5linux.log ==="
+cat /tmp/mt5linux.log || true
+echo "=== PID CHECK ==="
+ps -p "$MT5LINUX_PID" -o pid,stat,cmd || echo "MT5LINUX_EXITED"
+
 
 echo "[DIAG] MT5 logs check:"
 ls -la "$MT5_DIR/logs/" 2>/dev/null || echo "NO_LOWERCASE_LOGS"
