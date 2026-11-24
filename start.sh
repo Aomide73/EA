@@ -29,6 +29,9 @@ ls -la /tmp/mt5linux 2>&1 || echo "NO_TMP_MT5LINUX"
 echo "=== WINE PYTHON DIRECT CHECK ==="
 wine 'C:\Python310\python.exe' -c "import sys; print('WINE_PY_VER:', sys.version)" 2>&1 || true
 
+echo "Ensuring rpyc is installed in Windows Python..."
+wine 'C:\Python310\python.exe' -m pip install --no-cache-dir --no-warn-script-location rpyc 2>&1 || true
+
 echo "Starting mt5linux bridge..."
 rm -f /tmp/mt5linux.log
 python3 -u -m mt5linux -p 18812 -w wine /root/.wine/drive_c/Python310/python.exe >/tmp/mt5linux.log 2>&1 &
