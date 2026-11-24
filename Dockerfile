@@ -31,10 +31,10 @@ RUN set -e; \
     Xvfb :99 -screen 0 1024x768x16 -nolisten tcp & \
     XVFB_PID=$!; \
     sleep 2; \
-    timeout 300 wineboot --init || true; \
-    timeout 900 wine /tmp/python-installer.exe /quiet InstallAllUsers=1 'TargetDir=C:\Python310' PrependPath=1 Include_test=0; \
+    timeout 120 wineboot --init || true; \
+    timeout 300 wine /tmp/python-installer.exe /quiet InstallAllUsers=1 'TargetDir=C:\Python310' PrependPath=1 Include_test=0; \
     wineserver -w; \
-    timeout 600 wine 'C:\Python310\python.exe' -m pip install --no-cache-dir MetaTrader5; \
+    timeout 300 wine 'C:\Python310\python.exe' -m pip install --no-cache-dir MetaTrader5; \
     wineserver -k || true; \
     kill $XVFB_PID 2>/dev/null || true; \
     rm -f /tmp/python-installer.exe; \
