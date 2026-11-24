@@ -32,6 +32,12 @@ ls -la "$MT5_DIR/logs/" 2>/dev/null || echo "NO_LOWERCASE_LOGS"
 for f in "$MT5_DIR/logs/"*.log; do
   [ -e "$f" ] && echo "--- $f ---" && tail -n 25 "$f"
 done
+echo "[DIAG] mt5_stdout.log:"
+cat /tmp/mt5_stdout.log 2>/dev/null || echo "NO_MT5_STDOUT"
+echo "[DIAG] mt5linux.log:"
+cat /tmp/mt5linux.log 2>/dev/null || echo "NO_MT5LINUX_LOG"
+ls -la /root/.wine/drive_c/Python310/ 2>/dev/null || echo "NO_WINE_PYTHON310"
+
 
 echo "Starting Gunicorn..."
 exec gunicorn app:app --bind 0.0.0.0:${PORT:-8080} --workers 1 --threads 4 --timeout 120
