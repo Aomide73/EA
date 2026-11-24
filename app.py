@@ -75,20 +75,24 @@ def load_state():
                 with open(STATE_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     base = default_state()
-                    base.update(data)
-                    return base
-            except Exception as e:
-                log_event("ERROR", "STATE", f"Failed reading state file, resetting: {e}")
-        return default_state()
-
-
-def save_state(state):
+                def save_state(state):
     with state_lock:
         try:
             with open(STATE_FILE, "w", encoding="utf-8") as f:
                 json.dump(state, f, indent=2)
         except Exception as e:
-            log_event("ERROR", "STATE", f"Failed saving stadef connect_and_login(retries=2, retry_delay=2):
+            log_event("ERROR", "STATE", f"Failed saving state file: {e}")
+
+
+# --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
+def get_mt5():
+    """Creates an RPC connection to the local mt5linux bridge."""
+    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
+    mt5._MetaTrader5__conn._config["sync_request_timeout"] = 120
+    return mt5
+
+
+def connect_and_login(retries=2, retry_delay=2):
     """Connects to mt5linux and initializes/logs into the active MT5 terminal."""
     last_err = None
     for attempt in range(1, retries + 1):
@@ -142,7 +146,15 @@ def save_state(state):
             time_module.sleep(retry_delay)
 
     raise RuntimeError(f"MT5 Login Failed after {retries} attempts: {last_err}")
-te file: {e}")
+    base.update(data)
+                    return base
+            except Exception as e:
+                log_event("ERROR", "STATE", f"Failed reading state file, resetting: {e}")
+        return default_state()
+
+
+def save_state(state):
+
 # --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
 def get_mt5():
     """Creates an RPC connection to the local mt5linux bridge."""
