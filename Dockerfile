@@ -22,6 +22,14 @@ RUN dpkg --add-architecture i386 && \
     apt-get install -y --install-recommends winehq-stable && \
     rm -rf /var/lib/apt/lists/*
 
+RUN xvfb-run -a wineboot -u && \
+    wget --tries=10 --retry-connrefused --waitretry=3 --continue \
+        https://www.python.org/ftp/python/3.10.11/python-3.10.11-amd64.exe \
+        -O /tmp/python-installer.exe && \
+    xvfb-run -a wine /tmp/python-installer.exe /quiet InstallAllUsers=1 TargetDir=C:\Python310 PrependPath=1 Include_test=0 && \
+    rm /tmp/python-installer.exe && \
+    xvfb-run -a wine C:\\Python310\\python.exe -m pip install --no-cache-dir MetaTrader5
+
 WORKDIR /app
 
 COPY requirements.txt /app/requirements.txt
