@@ -22,13 +22,16 @@ RUN dpkg --add-architecture i386 && \
     apt-get install -y --install-recommends winehq-stable && \
     rm -rf /var/lib/apt/lists/*
 
-RUN wget --tries=10 --retry-connrefused --waitretry=3 --continue \
-        https://www.python.org/ftp/python/3.10.11/python-3.10.11-amd64.exe \
-        -O /tmp/python-installer.exe && \
-    timeout 120 xvfb-run -a wineboot --init || true && \
-    timeout 300 xvfb-run -a wine /tmp/python-installer.exe /quiet InstallAllUsers=1 TargetDir='C:\Python310' PrependPath=1 Include_test=0 && \
-    rm -f /tmp/python-installer.exe && \
-    timeout 300 xvfb-run -a wine 'C:\Python310\python.exe' -m pip install --no-cache-dir MetaTrader5
+RUN mkdir -p /root/.wine/drive_c/Python310 && \
+    wget --tries=10 --retry-connrefused --waitretry=3 --continue \
+        https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip \
+        -O /tmp/python-embed.zip && \
+    unzip -q /tmp/python-embed.zip -d /root/.wine/drive_c/Python310 && \
+    rm -f /tmp/python-embed.zip && \
+    sed -i 's/^#import site/import site/' /root/.wine/drive_c/Python310/python310._pth && \
+    wget --tries=10 --retry-connrefused --waitretry=3 --continue \
+        https://bootstrap.pypa.io/get-pip.py \
+        -O /root/.wine/drive_c/Python310/get-pip.py
 
 WORKDIR /app
 
@@ -40,7 +43,7 @@ RUN cat /tmp/terminal64.zip.* > /tmp/terminal64.zip && \
     rm -f /tmp/terminal64.zip.* && \
     mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5" && \
     unzip -q /tmp/terminal64.zip -d "/root/.wine/drive_c/Program Files/MetaTrader 5/" && \
-    rm -f /tmp/terminal64.zip
+    rm /tmp/terminal64.zip
 
 COPY . /app
 RUN chmod +x /app/start.sh
