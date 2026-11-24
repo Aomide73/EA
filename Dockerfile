@@ -4,6 +4,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV DISPLAY=:99
 ENV WINEPREFIX=/root/.wine
 ENV WINEARCH=win64
+ENV WINEDLLOVERRIDES="mscoree,mshtml="
+ENV WINEDEBUG=-all
 
 RUN dpkg --add-architecture i386 && \
     apt-get update && \
@@ -22,20 +24,22 @@ RUN dpkg --add-architecture i386 && \
     apt-get install -y --install-recommends winehq-stable && \
     rm -rf /var/lib/apt/lists/*
 
-RUN wget --tries=10 --retry-connrefused --waitretry=3 --continue \
+RUN set -e; \
+    wget --tries=10 --retry-connrefused --waitretry=3 --continue \
         https://www.python.org/ftp/python/3.10.11/python-3.10.11-amd64.exe \
-        -O /tmp/python-installer.exe && \
+        -O /tmp/python-installer.exe; \
     Xvfb :99 -screen 0 1024x768x16 -nolisten tcp & \
-    XVFB_PID=$! && \
-    sleep 2 && \
-    wineboot -u && \
-    wineserver -p && \
-    wine /tmp/python-installer.exe /quiet InstallAllUsers=1 TargetDir=C:\Python310 PrependPath=1 Include_test=0 && \
-    wineserver -w && \
-    wine C:\\Python310\\python.exe -m pip install --no-cache-dir MetaTrader5 && \
-    wineserver -k || true && \
-    kill $XVFB_PID 2>/dev/null || true && \
-    rm -f /tmp/python-installer.exe
+    XVFB_PID=$!; \
+    sleep 2; \
+    timeout 300 wineboot --init || true; \
+    timeout 900 wine /tmp/python-installer.exe /quiet InstallAllUsers=1 'TargetDir=C:\Python310' PrependPath=1 Include_test=0; \
+    wineserver -w; \
+    timeout 600 wine 'C:\Python310\python.exe' -m pip install --no-cache-dir MetaTrader5; \
+    wineserver -k || true; \
+    kill $XVFB_PID 2>/dev/null || true; \
+    rm -f /tmp/python-installer.exe; \
+    test -f /root/.wine/drive_c/Python310/python.exe
+
 
 WORKDIR /app
 
