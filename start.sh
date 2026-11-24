@@ -23,25 +23,22 @@ echo "Starting MetaTrader 5..."
 wine "$MT5_EXE" /portable "/config:$CFG_WIN" >/tmp/mt5_stdout.log 2>&1 &
 sleep 15
 
+echo "=== MT5LINUX HELP ==="
+python3 -m mt5linux --help 2>&1 || true
+
 echo "Starting mt5linux bridge..."
-python3 -m mt5linux -p 18812 -w wine /root/.wine/drive_c/Python310/python.exe >/tmp/mt5linux.log 2>&1 &
+rm -f /tmp/mt5linux.log
+python3 -m mt5linux -p 18812 >/tmp/mt5linux.log 2>&1 &
 MT5LINUX_PID=$!
 sleep 4
 
 echo "=== ACTUAL /tmp/mt5linux.log ==="
-cat /tmp/mt5linux.log || true
-echo "=== PID CHECK ==="
-ps -p "$MT5LINUX_PID" -o pid,stat,cmd || echo "MT5LINUX_EXITED"
+cat /tmp/mt5linux.log 2>&1 || true
 
+echo "=== PID & PORT 18812 (HEX 499C) CHECK ==="
+ps -p "$MT5LINUX_PID" -o pid,stat,cmd 2>&1 || echo "MT5LINUX_EXITED"
+grep -i "499C" /proc/net/tcp /proc/net/tcp6 2>/dev/null || echo "PORT_18812_NOT_LISTENING"
 
-echo "[DIAG] MT5 logs check:"
-ls -la "$MT5_DIR/logs/" 2>/dev/null || echo "NO_LOWERCASE_LOGS"
-for f in "$MT5_DIR/logs/"*.log; do
-  [ -e "$f" ] && echo "--- $f ---" && tail -n 25 "$f"
-done
-
-echo "[DIAG] mt5_stdout.log:"
-cat /tmp/mt5_stdout.log 2>/dev/null || echo "NO_MT5_STDOUT"
 echo "[DIAG] mt5linux.log:"
 cat /tmp/mt5linux.log 2>/dev/null || echo "NO_MT5LINUX_LOG"
 ls -la /root/.wine/drive_c/Python310/Lib/site-packages/MetaTrader5 2>/dev/null || echo "NO_WIN_MT5_PKG"
