@@ -4,13 +4,14 @@ export DISPLAY=:99
 export WINEPREFIX=/root/.wine
 export WINEARCH=win64
 
-MT5_DIR="/root/.wine/drive_c/Program Files/MetaTrader 5"
-MT5_EXE="$MT5_DIR/terminal64.exe"
-CFG_WIN='C:\Program Files\MetaTrader 5\mt5_config.ini'
-
 echo "Starting minimal virtual display (Xvfb)..."
 Xvfb :99 -screen 0 1024x768x16 -nolisten tcp &
 sleep 2
+
+echo "Bootstrapping Wine server..."
+WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u >/tmp/wineboot.log 2>&1 || true
+wineserver -w 2>/dev/null || true
+cat /tmp/wineboot.log 2>&1 || true
 
 if [ -f /app/mt5_config.ini ]; then
   cp -f /app/mt5_config.ini "$MT5_DIR/mt5_config.ini"
