@@ -12,6 +12,7 @@ CFG_WIN='C:\Program Files\MetaTrader 5\mt5_config.ini'
 echo "Starting minimal virtual display (Xvfb)..."
 Xvfb :99 -screen 0 1024x768x16 -nolisten tcp &
 sleep 2
+wineserver -p
 
 if [ -f /app/mt5_config.ini ]; then
   cp -f /app/mt5_config.ini "$MT5_DIR/mt5_config.ini"
