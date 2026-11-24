@@ -34,6 +34,12 @@ cat "/root/.wine/drive_c/Program Files/MetaTrader 5/Logs/"*.log 2>/dev/null | ta
 echo "[DIAG] MT5 folder contents:"
 ls -la "/root/.wine/drive_c/Program Files/MetaTrader 5/" 2>/dev/null || echo "NO_MT5_DIR"
 ls -la "/root/.wine/drive_c/Program Files/MetaTrader 5/Logs/" 2>/dev/null || echo "NO_MT5_LOGS_DIR"
+MT5_DIR="/root/.wine/drive_c/Program Files/MetaTrader 5"
+echo "[DIAG] Lowercase logs contents:"
+ls -la "$MT5_DIR/logs/" 2>/dev/null || echo "NO_LOWERCASE_LOGS"
+head -n 40 "$MT5_DIR/logs/"*.log 2>/dev/null || true
+tail -n 40 "$MT5_DIR/logs/"*.log 2>/dev/null || true
+
 
 
 exec gunicorn --bind 0.0.0.0:${PORT:-5000} app:app --workers 1 --threads 2 --timeout 120 --capture-output --log-level info
