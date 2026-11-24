@@ -27,4 +27,9 @@ python3 -m mt5linux "C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812 &
 sleep 5
 
 echo "Starting Gunicorn..."
+echo "[DIAG] terminal64 check:"
+ps aux | grep -iE "terminal64|wine" || echo "NONE"
+ls -la "/root/.wine/drive_c/Program Files/MetaTrader 5/Logs/" 2>/dev/null || echo "NO_MT5_LOGS_DIR"
+cat "/root/.wine/drive_c/Program Files/MetaTrader 5/Logs/"*.log 2>/dev/null | tail -n 30 || true
+
 exec gunicorn --bind 0.0.0.0:${PORT:-5000} app:app --workers 1 --threads 2 --timeout 120 --capture-output --log-level info
