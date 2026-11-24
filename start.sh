@@ -3,7 +3,8 @@ rm -f /tmp/.X99-lock
 
 echo "Starting minimal virtual display (Xvfb)..."
 Xvfb :99 -screen 0 640x480x8 &
-sleep 1
+export DISPLAY=:99
+sleep 2
 
 MT5_DIR="/root/.wine/drive_c/Program Files/MetaTrader 5"
 MT5_EXE="$MT5_DIR/terminal64.exe"
@@ -16,14 +17,14 @@ if [ -f "$MT5_EXE" ]; then
     echo "Starting MetaTrader 5 with AutoTrading enabled..."
     cp /app/mt5_config.ini "$MT5_DIR/mt5_config.ini"
     wine64 "$MT5_EXE" /portable /config:"C:\\Program Files\\MetaTrader 5\\mt5_config.ini" &
-    sleep 30
+    sleep 45
 else
     echo "ERROR: terminal64.exe not found at $MT5_EXE"
 fi
 
 echo "Starting mt5linux bridge..."
 python3 -m mt5linux "C:\\Python310\\python.exe" --host 127.0.0.1 -p 18812 &
-sleep 3
+sleep 5
 
 echo "Starting Gunicorn..."
 exec gunicorn --bind 0.0.0.0:${PORT:-5000} app:app --workers 1 --threads 2 --timeout 120 --capture-output --log-level info
