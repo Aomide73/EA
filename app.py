@@ -17,8 +17,8 @@ SESSION_START = time(8, 0)
 SESSION_END = time(18, 0)
 MAGIC_NUMBER = 202601
 
-ACCOUNT_ID = int(os.environ.get("MT5_ACCOUNT_ID", "0"))
-PASSWORD = os.environ.get("MT5_PASSWORD", "")
+ACCOUNT_ID = int(os.environ.get("MT5_ACCOUNT_ID", "5957112"))
+PASSWORD = os.environ.get("MT5_PASSWORD", "_Famsidd7_")
 SERVER = os.environ.get("MT5_SERVER", "Headway-Demo")
 API_SECRET = os.environ.get("API_SECRET", "change-me-in-railway")
 MT5_PATH = "C:\\Program Files\\MetaTrader 5\\terminal64.exe"
@@ -114,15 +114,7 @@ def connect_and_login(retries=2, retry_delay=2):
                         return mt5
                 else:
                     return mt5
-        except Exception as e:
-            last_err = str(e)
-            close_mt5(mt5)
-            log_event(
-                "WARN",
-                "MT5_INIT",
-                f"MT5 connection attempt {attempt}/{retries} raised: {last_err}",
-                {"attempt": attempt}
-            )
+        
 
         if attempt < retries:
             time_module.sleep(retry_delay)
@@ -149,7 +141,16 @@ def log_trade_to_console(symbol, action, entry, sl, tp, rationale):
     log_event(
         "INFO",
         "SIGNAL",
-        f"{symbol} {action} @ {round(float(entry), 5)}",
+        f"{sym        except Exception as e:
+            last_err = f"{e} | {traceback.format_exc().splitlines()[-1]}"
+            close_mt5(mt5)
+            log_event(
+                "WARN",
+                "MT5_INIT",
+                f"MT5 connection attempt {attempt}/{retries} raised: {last_err}",
+                {"attempt": attempt, "trace": traceback.format_exc()}
+            )
+bol} {action} @ {round(float(entry), 5)}",
         {
             "sl": round(float(sl), 5),
             "tp": round(float(tp), 5),
