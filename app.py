@@ -43,6 +43,8 @@ def log_event(level, category, message, extra=None):
     EVENT_LOGS.appendleft(entry)
     detail_str = f" | {json.dumps(extra)}" if extra else ""
     print(f"[{now_str} UTC] [{level.upper()}] [{category.upper()}] {message}{detail_str}", flush=True)
+
+
 def load_state():
     with state_lock:
         if os.path.exists(STATE_FILE):
@@ -64,8 +66,6 @@ def save_state(state):
                 json.dump(state, f, indent=2)
         except Exception as e:
             log_event("ERROR", "STATE", f"Failed saving state file: {e}")
-
-
 # --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
 def get_mt5():
     """Creates an RPC connection to the local mt5linux bridge."""
@@ -114,7 +114,15 @@ def connect_and_login(retries=2, retry_delay=2):
                         return mt5
                 else:
                     return mt5
-        
+        except Exception as e:
+            last_err = f"{e} | {traceback.format_exc().splitlines()[-1]}"
+            close_mt5(mt5)
+            log_event(
+                "WARN",
+                "MT5_INIT",
+                f"MT5 connection attempt {attempt}/{retries} raised: {last_err}",
+                {"attempt": attempt, "trace": traceback.format_exc()}
+            )
 
         if attempt < retries:
             time_module.sleep(retry_delay)
@@ -141,11 +149,13 @@ def log_trade_to_console(symbol, action, entry, sl, tp, rationale):
     log_event(
         "INFO",
         "SIGNAL",
-        f"{sym        except Exception as e:
-            last_err = f"{e} | {traceback.format_exc().splitlines()[-1]}"
-            close_mt5(mt5)
-            rm -f /tmp/.X99-lock
-Xvfb :99 -screen 0 1024x768x16 -nolisten tcp &
+        f"{symbol} {action} @ {round(float(entry), 5)}",
+        {
+            "sl": round(float(sl), 5),
+            "tp": round(float(tp), 5),
+            "rationale": rationale
+        }
+    )
 
 
 # --- PERSISTENT STATE FOR DISCOVERY LAB & TRADE GUARDIAN ---
@@ -435,7 +445,7 @@ def evaluate_ltf_smc_entry(mt5, broker_symbol, htf_poi, crt_bias):
             }
 
     return None
-            # --- 5-MIN DISCOVERY LAB & 14-DAY SHADOW VALIDATOR (1:10 & 1:50 RR) ---
+                    # --- 5-MIN DISCOVERY LAB & 14-DAY SHADOW VALIDATOR (1:10 & 1:50 RR) ---
 CANDIDATE_PATTERNS = [
     {"id": "SWEEP_FVG_10R", "rr": 10.0, "sweep_lookback": 12, "impulse_mult": 1.8},
     {"id": "SWEEP_FVG_50R", "rr": 50.0, "sweep_lookback": 20, "impulse_mult": 2.4},
@@ -714,7 +724,7 @@ def monitor_active_trades_and_reentries(mt5, state):
             else:
                 mem["reentries_count"] = 0
                 guardian[broker_symbol] = mem
-    # --- BACKGROUND SCANNERS (5-MIN WATCHDOG + 15-MIN EXECUTION) ---
+            # --- BACKGROUND SCANNERS (5-MIN WATCHDOG + 15-MIN EXECUTION) ---
 def five_minute_market_watch():
     """Runs every 5 minutes: updates discovery lab, shadow predictions, and active trade guardian."""
     if not scan_lock.acquire(blocking=False):
@@ -1026,7 +1036,8 @@ def force_test_trade():
         return jsonify({"success": False, "error": str(e)}), 200
     finally:
         close_mt5(mt5)
-        
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-           
+    
