@@ -1037,6 +1037,7 @@ def force_test_trade():
     finally:
         close_mt5(mt5)
 
+https://ea-ea-0732.up.railway.app/test-rpyc?key=EAFamsidd7
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
