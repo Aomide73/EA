@@ -144,19 +144,8 @@ def log_trade_to_console(symbol, action, entry, sl, tp, rationale):
         f"{sym        except Exception as e:
             last_err = f"{e} | {traceback.format_exc().splitlines()[-1]}"
             close_mt5(mt5)
-            log_event(
-                "WARN",
-                "MT5_INIT",
-                f"MT5 connection attempt {attempt}/{retries} raised: {last_err}",
-                {"attempt": attempt, "trace": traceback.format_exc()}
-            )
-bol} {action} @ {round(float(entry), 5)}",
-        {
-            "sl": round(float(sl), 5),
-            "tp": round(float(tp), 5),
-            "rationale": rationale
-        }
-    )
+            rm -f /tmp/.X99-lock
+Xvfb :99 -screen 0 1024x768x16 -nolisten tcp &
 
 
 # --- PERSISTENT STATE FOR DISCOVERY LAB & TRADE GUARDIAN ---
@@ -167,9 +156,6 @@ def default_state():
         "guardian_memory": {},
         "last_5m_scan": None
     }
-
-
-
 
 
 def is_market_open():
