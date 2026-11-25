@@ -43,31 +43,6 @@ def log_event(level, category, message, extra=None):
     EVENT_LOGS.appendleft(entry)
     detail_str = f" | {json.dumps(extra)}" if extra else ""
     print(f"[{now_str} UTC] [{level.upper()}] [{category.upper()}] {message}{detail_str}", flush=True)
-
-
-def log_trade_to_console(symbol, action, entry, sl, tp, rationale):
-    log_event(
-        "INFO",
-        "SIGNAL",
-        f"{symbol} {action} @ {round(float(entry), 5)}",
-        {
-            "sl": round(float(sl), 5),
-            "tp": round(float(tp), 5),
-            "rationale": rationale
-        }
-    )
-
-
-# --- PERSISTENT STATE FOR DISCOVERY LAB & TRADE GUARDIAN ---
-def default_state():
-    return {
-        "discovered_strategies": {},
-        "shadow_predictions": [],
-        "guardian_memory": {},
-        "last_5m_scan": None
-    }
-
-
 def load_state():
     with state_lock:
         if os.path.exists(STATE_FILE):
@@ -75,7 +50,14 @@ def load_state():
                 with open(STATE_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     base = default_state()
-                def save_state(state):
+                    base.update(data)
+                    return base
+            except Exception as e:
+                log_event("ERROR", "STATE", f"Failed reading state file, resetting: {e}")
+        return default_state()
+
+
+def save_state(state):
     with state_lock:
         try:
             with open(STATE_FILE, "w", encoding="utf-8") as f:
@@ -146,23 +128,6 @@ def connect_and_login(retries=2, retry_delay=2):
             time_module.sleep(retry_delay)
 
     raise RuntimeError(f"MT5 Login Failed after {retries} attempts: {last_err}")
-    base.update(data)
-                    return base
-            except Exception as e:
-                log_event("ERROR", "STATE", f"Failed reading state file, resetting: {e}")
-        return default_state()
-
-
-def save_state(state):
-
-# --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
-def get_mt5():
-    """Creates an RPC connection to the local mt5linux bridge."""
-    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
-    mt5._MetaTrader5__conn._config["sync_request_timeout"] = 120
-    return mt5
-
-
 
 
 def close_mt5(mt5):
@@ -178,6 +143,32 @@ def close_mt5(mt5):
             mt5._MetaTrader5__conn.close()
     except Exception:
         pass
+
+
+def log_trade_to_console(symbol, action, entry, sl, tp, rationale):
+    log_event(
+        "INFO",
+        "SIGNAL",
+        f"{symbol} {action} @ {round(float(entry), 5)}",
+        {
+            "sl": round(float(sl), 5),
+            "tp": round(float(tp), 5),
+            "rationale": rationale
+        }
+    )
+
+
+# --- PERSISTENT STATE FOR DISCOVERY LAB & TRADE GUARDIAN ---
+def default_state():
+    return {
+        "discovered_strategies": {},
+        "shadow_predictions": [],
+        "guardian_memory": {},
+        "last_5m_scan": None
+    }
+
+
+
 
 
 def is_market_open():
