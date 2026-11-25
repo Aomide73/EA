@@ -10,6 +10,7 @@ CFG_WIN='C:\Program Files\MetaTrader 5\mt5_config.ini'
 WIN_PY_DIR="/root/.wine/drive_c/Python310"
 
 echo "Starting minimal virtual display (Xvfb)..."
+rm -f /tmp/.X99-lock
 Xvfb :99 -screen 0 1024x768x16 -nolisten tcp &
 sleep 2
 
