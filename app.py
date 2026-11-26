@@ -1037,7 +1037,31 @@ def force_test_trade():
     finally:
         close_mt5(mt5)
 
-https://ea-ea-0732.up.railway.app/test-rpyc?key=EAFamsidd7
+@app.route("/test-rpyc", methods=["GET"])
+def test_rpyc_bridge():
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    info = {}
+    try:
+        import rpyc
+        info["linux_rpyc_version"] = getattr(rpyc, "__version__", "unknown")
+    except Exception as e:
+        info["linux_rpyc_error"] = str(e)
+
+    try:
+        conn = rpyc.classic.connect("127.0.0.1", 18812)
+        wine_rpyc_ver = conn.modules.rpyc.__version__
+        wine_mt5_ok = bool(conn.modules.MetaTrader5)
+        conn.close()
+        info["connect_ok"] = True
+        info["wine_rpyc_version"] = wine_rpyc_ver
+        info["wine_mt5_imported"] = wine_mt5_ok
+    except Exception as e:
+        info["connect_ok"] = False
+        info["connect_error"] = str(e)
+        info["trace"] = traceback.format_exc()
+
+    return jsonify(info), 200
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
