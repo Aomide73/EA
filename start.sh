@@ -38,7 +38,8 @@ if ! wine 'C:\Python310\python.exe' -m pip --version >/dev/null 2>&1; then
   wine 'C:\Python310\python.exe' Z:\\tmp\\get-pip.py --no-warn-script-location 2>&1 || true
 fi
 
-wine 'C:\Python310\python.exe' -m pip install --no-cache-dir --no-warn-script-location rpyc MetaTrader5 2>&1 || true
+wine 'C:\Python310\python.exe' -m pip install --no-cache-dir --force-reinstall --no-warn-script-location "rpyc==5.0.1" MetaTrader5 2>&1 || true
+
 
 echo "Starting mt5linux bridge..."
 rm -f /tmp/mt5linux.log
