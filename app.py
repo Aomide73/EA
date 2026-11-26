@@ -997,7 +997,7 @@ def force_test_trade():
     mt5 = None
     try:
         log_event("INFO", "FORCE_TRADE", "Starting force-trade MT5 connection...")
-        mt5 = connect_and_login(retries=1, retry_delay=1)
+        mt5 = connect_and_login()
         base_symbol = "BTCUSD"
         broker_symbol = f"{base_symbol}{SYMBOL_SUFFIX}"
         if not mt5.symbol_select(broker_symbol, True):
