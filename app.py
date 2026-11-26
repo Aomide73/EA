@@ -164,7 +164,7 @@ def default_state():
 
 
 def is_market_open():
-    """Checks if current UTC time is within Monday-Friday 08:00-18:00 UTC."""
+    """Checks if current UTC time is within Monday-Friday 8:00-18:00 UTC."""
     now = datetime.now(timezone.utc)
     if now.weekday() in (5, 6):
         return False
