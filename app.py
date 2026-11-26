@@ -60,7 +60,7 @@ def load_state():
 
 
 def save_state(state):
-    with state_lock:
+    state_lock:
         try:
             with open(STATE_FILE, "w", encoding="utf-8") as f:
                 json.dump(state, f, indent=2)
@@ -68,6 +68,10 @@ def save_state(state):
             log_event("ERROR", "STATE", f"Failed saving state file: {e}")
 # --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
 def get_mt5():
+    """Connects to the local mt5linux bridge."""
+    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
+    mt5._MetaTrader5__conn._config["sync_request_timeout"] = 120
+    return mt5
 
 al mt5linux bridge."""
     mt5 = MetaTrader5(host="127.0.0.1", port=18812)
