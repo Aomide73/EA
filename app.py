@@ -60,7 +60,7 @@ def load_state():
 
 
 def save_state(state):
-    state_lock:
+    with state_lock:
         try:
             with open(STATE_FILE, "w", encoding="utf-8") as f:
                 json.dump(state, f, indent=2)
@@ -73,10 +73,6 @@ def get_mt5():
     mt5._MetaTrader5__conn._config["sync_request_timeout"] = 120
     return mt5
 
-al mt5linux bridge."""
-    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
-    mt5._MetaTrader5__conn._config["sync_request_timeout"] = 120
-    return mt5
 
 def connect_and_login(retries=3, retry_delay=4):
     """Connects to mt5linux and initializes/logs into the active MT5 terminal."""
@@ -124,7 +120,6 @@ def connect_and_login(retries=3, retry_delay=4):
     raise RuntimeError(f"MT5 Login Failed after {retries} attempts: {last_err}")
 
 
-
 def close_mt5(mt5):
     """Safely closes MT5 session and underlying RPyC socket."""
     if mt5 is None:
@@ -164,7 +159,7 @@ def default_state():
 
 
 def is_market_open():
-    """Checks if current UTC time is within Monday-Friday 8:00-18:00 UTC."""
+    """Checks if current UTC time is within Monday-Friday 08:00-18:00 UTC."""
     now = datetime.now(timezone.utc)
     if now.weekday() in (5, 6):
         return False
@@ -181,7 +176,6 @@ def get_open_ea_positions(mt5, broker_symbol=None):
 
 def has_open_position(mt5, broker_symbol):
     return len(get_open_ea_positions(mt5, broker_symbol)) > 0
-
 
 
 # --- ORDER EXECUTION & MODIFICATION ---
@@ -441,7 +435,7 @@ def evaluate_ltf_smc_entry(mt5, broker_symbol, htf_poi, crt_bias):
             }
 
     return None
-                    # --- 5-MIN DISCOVERY LAB & 14-DAY SHADOW VALIDATOR (1:10 & 1:50 RR) ---
+# --- 5-MIN DISCOVERY LAB & 14-DAY SHADOW VALIDATOR (1:10 & 1:50 RR) ---
 CANDIDATE_PATTERNS = [
     {"id": "SWEEP_FVG_10R", "rr": 10.0, "sweep_lookback": 12, "impulse_mult": 1.8},
     {"id": "SWEEP_FVG_50R", "rr": 50.0, "sweep_lookback": 20, "impulse_mult": 2.4},
@@ -720,7 +714,7 @@ def monitor_active_trades_and_reentries(mt5, state):
             else:
                 mem["reentries_count"] = 0
                 guardian[broker_symbol] = mem
-            # --- BACKGROUND SCANNERS (5-MIN WATCHDOG + 15-MIN EXECUTION) ---
+    # --- BACKGROUND SCANNERS (5-MIN WATCHDOG + 15-MIN EXECUTION) ---
 def five_minute_market_watch():
     """Runs every 5 minutes: updates discovery lab, shadow predictions, and active trade guardian."""
     if not scan_lock.acquire(blocking=False):
@@ -1033,6 +1027,7 @@ def force_test_trade():
     finally:
         close_mt5(mt5)
 
+
 @app.route("/test-rpyc", methods=["GET"])
 def test_rpyc_bridge():
     if not is_authorized():
@@ -1058,6 +1053,7 @@ def test_rpyc_bridge():
         info["trace"] = traceback.format_exc()
 
     return jsonify(info), 200
+
 
 @app.route("/test-mt5-ipc", methods=["GET"])
 def test_mt5_ipc():
@@ -1085,6 +1081,7 @@ def test_mt5_ipc():
     finally:
         close_mt5(mt5)
 
+
 @app.route("/test-mt5-diag", methods=["GET"])
 def test_mt5_diag():
     if not is_authorized():
@@ -1109,6 +1106,7 @@ def test_mt5_diag():
     finally:
         close_mt5(mt5)
     return jsonify(out), 200
+
 
 @app.route("/test-mt5-init", methods=["GET"])
 def test_mt5_init():
@@ -1144,10 +1142,7 @@ def test_mt5_init():
     finally:
         close_mt5(mt5)
     return jsonify(res), 200
-        
-        
-        
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-    
