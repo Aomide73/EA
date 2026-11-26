@@ -1063,6 +1063,33 @@ def test_rpyc_bridge():
 
     return jsonify(info), 200
 
+@app.route("/test-mt5-ipc", methods=["GET"])
+def test_mt5_ipc():
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    mt5 = None
+    try:
+        mt5 = get_mt5()
+        init_ok = mt5.initialize(timeout=30000)
+        err = mt5.last_error()
+        term = mt5.terminal_info()._asdict() if init_ok and mt5.terminal_info() else None
+        acc = mt5.account_info()._asdict() if init_ok and mt5.account_info() else None
+        return jsonify({
+            "init_ok": init_ok,
+            "last_error": err,
+            "terminal_info": term,
+            "account_info": acc
+        }), 200
+    except Exception as e:
+        return jsonify({
+            "success": False,
+            "error": str(e),
+            "trace": traceback.format_exc()
+        }), 200
+    finally:
+        close_mt5(mt5)
+        
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
     
