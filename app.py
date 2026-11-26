@@ -1088,6 +1088,32 @@ def test_mt5_ipc():
         }), 200
     finally:
         close_mt5(mt5)
+
+@app.route("/test-mt5-diag", methods=["GET"])
+def test_mt5_diag():
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    import subprocess
+    mt5 = None
+    out = {}
+    try:
+        out["ps"] = subprocess.getoutput("ps -ef")
+        if os.path.exists("/tmp/mt5_stdout.log"):
+            with open("/tmp/mt5_stdout.log", "r", errors="replace") as f:
+                out["mt5_stdout_log"] = f.read()[-2000:]
+        mt5 = get_mt5()
+        ok_path = mt5.initialize(path=MT5_PATH, timeout=30000)
+        out["init_with_path"] = ok_path
+        out["err_after_path"] = mt5.last_error()
+        if ok_path and mt5.terminal_info():
+            out["terminal_info"] = mt5.terminal_info()._asdict()
+    except Exception as e:
+        out["error"] = str(e)
+        out["trace"] = traceback.format_exc()
+    finally:
+        close_mt5(mt5)
+    return jsonify(out), 200
+        
         
 
 if __name__ == "__main__":
