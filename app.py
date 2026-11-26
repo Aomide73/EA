@@ -1113,6 +1113,42 @@ def test_mt5_diag():
     finally:
         close_mt5(mt5)
     return jsonify(out), 200
+
+@app.route("/test-mt5-init", methods=["GET"])
+def test_mt5_init():
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    mt5 = None
+    res = {}
+    try:
+        mt5 = get_mt5()
+        ok1 = mt5.initialize(path=MT5_PATH, portable=True, timeout=30000)
+        res["init_portable_true"] = {"ok": ok1, "err": mt5.last_error()}
+        if not ok1:
+            ok2 = mt5.initialize(
+                path=MT5_PATH,
+                login=ACCOUNT_ID,
+                password=PASSWORD,
+                server=SERVER,
+                portable=True,
+                timeout=30000
+            )
+            res["init_with_creds"] = {"ok": ok2, "err": mt5.last_error()}
+
+        log_dir = "/root/.wine/drive_c/Program Files/MetaTrader 5/logs"
+        if os.path.isdir(log_dir):
+            files = sorted(os.listdir(log_dir))
+            if files:
+                latest = os.path.join(log_dir, files[-1])
+                with open(latest, "r", errors="replace") as f:
+                    res["mt5_terminal_log_tail"] = f.read()[-1500:]
+    except Exception as e:
+        res["error"] = str(e)
+        res["trace"] = traceback.format_exc()
+    finally:
+        close_mt5(mt5)
+    return jsonify(res), 200
+        
         
         
 
