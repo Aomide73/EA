@@ -68,7 +68,13 @@ def save_state(state):
             log_event("ERROR", "STATE", f"Failed saving state file: {e}")
 # --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
 def get_mt5():
-    """Creates an RPC connection to the locdef connect_and_login(retries=3, retry_delay=4):
+
+al mt5linux bridge."""
+    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
+    mt5._MetaTrader5__conn._config["sync_request_timeout"] = 120
+    return mt5
+
+def connect_and_login(retries=3, retry_delay=4):
     """Connects to mt5linux and initializes/logs into the active MT5 terminal."""
     last_err = None
     for attempt in range(1, retries + 1):
@@ -112,11 +118,6 @@ def get_mt5():
             time_module.sleep(retry_delay)
 
     raise RuntimeError(f"MT5 Login Failed after {retries} attempts: {last_err}")
-al mt5linux bridge."""
-    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
-    mt5._MetaTrader5__conn._config["sync_request_timeout"] = 120
-    return mt5
-
 
 
 
