@@ -30,11 +30,12 @@ RUN mkdir -p /root/.wine/drive_c/Python310/Lib/site-packages && \
     rm -f /tmp/python-embed.zip && \
     printf "python310.zip\n.\nLib\\site-packages\nimport site\n" > /root/.wine/drive_c/Python310/python310._pth && \
     pip3 download --only-binary=:all: --platform win_amd64 --python-version 3.10 \
-        -d /tmp/win_wheels MetaTrader5 && \
+        -d /tmp/win_wheels MetaTrader5 "rpyc==5.0.1" && \
     for whl in /tmp/win_wheels/*.whl; do \
         unzip -q -o "$whl" -d /root/.wine/drive_c/Python310/Lib/site-packages; \
     done && \
     rm -rf /tmp/win_wheels
+
 
 
 WORKDIR /app
