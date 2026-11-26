@@ -183,6 +183,7 @@ def has_open_position(mt5, broker_symbol):
     return len(get_open_ea_positions(mt5, broker_symbol)) > 0
 
 
+
 # --- ORDER EXECUTION & MODIFICATION ---
 def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp, comment="Railway SMC EA"):
     """Sends a market order to MT5 using supported broker filling modes."""
