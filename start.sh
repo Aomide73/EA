@@ -29,7 +29,7 @@ else
   echo "Warning: $MT5_EXE not found at $MT5_EXE"
 fi
 
-python3 -m mt5linux &
+python3 -m mt5linux -w wine python &
 
 echo "Waiting for mt5linux on port 18812..."
 for i in $(seq 1 30); do
