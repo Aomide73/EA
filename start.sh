@@ -34,7 +34,7 @@ if [ -f "$MT5_EXE" ]; then
   else
     wine "$MT5_EXE" /portable &
   fi
-  sleep 8
+  sleep 14
 else
   echo "Warning: $MT5_EXE not found at $MT5_EXE"
 fi
