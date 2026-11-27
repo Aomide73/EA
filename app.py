@@ -4,7 +4,7 @@ import rpyc
 import threading
 import traceback
 import time as time_module
-import MetaTrader5 as mt5
+import mt5linux as MetaTrader5
 from collections import deque
 from datetime import datetime, time, timezone, timedelta
 from flask import Flask, jsonify, request
@@ -53,7 +53,53 @@ def load_state():
             try:
                 with open(STATE_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    base = default_state()
+ def get_mt5():
+    """Connects to the local mt5linux bridge with a 120s RPyC sync timeout."""
+    client = MetaTrader5(host="127.0.0.1", port=18812)
+    try:
+        conn = getattr(client, "_MetaTrader5__conn", None)
+        if conn is not None and hasattr(conn, "_config"):
+            conn._config["sync_request_timeout"] = 120
+    except Exception:
+        pass
+    return client
+
+
+def connect_and_login(retries=4, retry_delay=3):
+    """Connects to mt5linux, initializes MT5, and logs into the configured account/server."""
+    last_err = None
+    for attempt in range(1, retries + 1):
+        client = None
+        try:
+            client = get_mt5()
+            init_ok = client.initialize(path=MT5_PATH, portable=True, timeout=60000)
+            if not init_ok:
+                err = client.last_error()
+                last_err = tuple(err) if err else ("INIT_FAILED",)
+                close_mt5(client)
+                log_event("WARN", "MT5_INIT", f"Initialize attempt {attempt}/{retries} failed: {last_err}")
+            else:
+                if ACCOUNT_ID and PASSWORD:
+                    logged_in = client.login(login=int(ACCOUNT_ID), password=PASSWORD, server=SERVER)
+                    if not logged_in:
+                        err = client.last_error()
+                        last_err = tuple(err) if err else ("LOGIN_FAILED",)
+                        close_mt5(client)
+                        log_event("WARN", "MT5_LOGIN", f"Login attempt {attempt}/{retries} failed: {last_err}")
+                    else:
+                        return client
+                else:
+                    return client
+        except Exception as e:
+            last_err = f"{e} | {traceback.format_exc().splitlines()[-1]}"
+            close_mt5(client)
+            log_event("WARN", "MT5_INIT", f"Connection attempt {attempt}/{retries} raised: {last_err}")
+
+        if attempt < retries:
+            time_module.sleep(retry_delay)
+
+    raise RuntimeError(f"MT5 Login Failed after {retries} attempts: {last_err}")
+                   base = default_state()
                     base.update(data)
                     return base
             except Exception as e:
@@ -69,62 +115,7 @@ def save_state(state):
         except Exception as e:
             log_event("ERROR", "STATE", f"Failed saving state file: {e}")
 # --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
-def get_mt5():
-    """Connects to the local mt5linux bridge with a 120s RPyC sync timeout."""
-    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
-    try:
-        conn = getattr(mt5, "_MetaTrader5__conn", None)
-        if conn is not None and hasattr(conn, "_config"):
-            conn._config["sync_request_timeout"] = 120
-    except Exception:
-        pass
-    return mt5
-    
 
-def connect_and_login(retries=3, retry_delay=4):
-    """Connects to mt5linux and initializes/logs into the active MT5 terminal."""
-    last_err = None
-    for attempt in range(1, retries + 1):
-        mt5 = None
-        try:
-            mt5 = get_mt5()
-            init_kwargs = {
-                "path": MT5_PATH,
-                "portable": True,
-                "timeout": 60000
-            }
-            if ACCOUNT_ID and PASSWORD:
-                init_kwargs["login"] = ACCOUNT_ID
-                init_kwargs["password"] = PASSWORD
-                init_kwargs["server"] = SERVER
-
-            init_ok = mt5.initialize(**init_kwargs)
-            if not init_ok:
-                err = mt5.last_error()
-                last_err = tuple(err) if err else ("NO_ERROR_TUPLE",)
-                close_mt5(mt5)
-                log_event(
-                    "WARN",
-                    "MT5_INIT",
-                    f"MT5 initialize attempt {attempt}/{retries} failed: {last_err}",
-                    {"attempt": attempt}
-                )
-            else:
-                return mt5
-        except Exception as e:
-            last_err = f"{e} | {traceback.format_exc().splitlines()[-1]}"
-            close_mt5(mt5)
-            log_event(
-                "WARN",
-                "MT5_INIT",
-                f"MT5 connection attempt {attempt}/{retries} raised: {last_err}",
-                {"attempt": attempt, "trace": traceback.format_exc()}
-            )
-
-        if attempt < retries:
-            time_module.sleep(retry_delay)
-
-    raise RuntimeError(f"MT5 Login Failed after {retries} attempts: {last_err}")
 
 
 def close_mt5(mt5):
