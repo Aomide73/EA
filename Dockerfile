@@ -38,7 +38,7 @@ RUN if [ -f /tmp/winehq.key ]; then \
     apt-get install -y --install-recommends winehq-stable && \
     rm -rf /var/lib/apt/lists/*
 
-# 2. Install Windows embedded Python 3.10 + MetaTrader5 & rpyc wheels into Wine drive_c
+# 2. Install Windows embedded Python 3.10 + MetaTrader5 & rpyc==5.3.1 wheels into Wine drive_c
 RUN mkdir -p /root/.wine/drive_c/Python310/Lib/site-packages
 COPY python-3.10.11-embed-amd64.zip* /tmp/
 RUN if [ -f /tmp/python-3.10.11-embed-amd64.zip ]; then \
@@ -52,7 +52,7 @@ RUN if [ -f /tmp/python-3.10.11-embed-amd64.zip ]; then \
     rm -f /tmp/python-embed.zip && \
     printf "python310.zip\n.\nLib\\site-packages\nimport site\n" > /root/.wine/drive_c/Python310/python310._pth && \
     pip3 download --only-binary=:all: --platform win_amd64 --python-version 3.10 \
-        -d /tmp/win_wheels MetaTrader5 rpyc && \
+        -d /tmp/win_wheels "MetaTrader5" "rpyc==5.3.1" && \
     for whl in /tmp/win_wheels/*.whl; do \
         unzip -q -o "$whl" -d /root/.wine/drive_c/Python310/Lib/site-packages; \
     done && \
