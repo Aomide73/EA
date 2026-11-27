@@ -72,16 +72,12 @@ def get_mt5():
     """Connects to the local mt5linux bridge with a longer sync timeout."""
     mt5 = MetaTrader5(host="127.0.0.1", port=18812)
     try:
-        mt5._MetaTrader5__conn.close()
+        conn = getattr(mt5, "_MetaTrader5__conn", None)
+        if conn is not None and hasattr(conn, "_config"):
+            conn._config["sync_request_timeout"] = 120
     except Exception:
         pass
-    mt5._MetaTrader5__conn = rpyc.classic.connect(
-        "127.0.0.1",
-        18812,
-        config={"sync_request_timeout": 120}
-    )
     return mt5
-
 
 
 def connect_and_login(retries=3, retry_delay=4):
