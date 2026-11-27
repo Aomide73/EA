@@ -69,15 +69,18 @@ def save_state(state):
             log_event("ERROR", "STATE", f"Failed saving state file: {e}")
 # --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
 def get_mt5():
-    """Connects to the local mt5linux bridge with a longer sync timeout."""
-    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
-    try:
-        conn = getattr(mt5, "_MetaTrader5__conn", None)
-        if conn is not None and hasattr(conn, "_config"):
-            conn._config["sync_request_timeout"] = 120
-    except Exception:
-        pass
+    """Connects to the local mt5linux bridge with a 120s RPyC sync timeout."""
+    conn = rpyc.utils.factory.connect(
+        "127.0.0.1",
+        18812,
+        service=rpyc.SlaveService,
+        config={"sync_request_timeout": 120}
+    )
+    mt5 = MetaTrader5.__new__(MetaTrader5)
+    mt5._MetaTrader5__conn = conn
+    mt5._MetaTrader5__mt5 = conn.modules.MetaTrader5
     return mt5
+
 
 
 def connect_and_login(retries=3, retry_delay=4):
