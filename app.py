@@ -4,10 +4,11 @@ import rpyc
 import threading
 import traceback
 import time as time_module
+import MetaTrader5 as mt5
 from collections import deque
 from datetime import datetime, time, timezone, timedelta
 from flask import Flask, jsonify, request
-from mt5linux import MetaTrader5
+
 
 app = Flask(__name__)
 
@@ -1151,4 +1152,5 @@ def test_mt5_init():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+    port = int(os.environ.get("PORT", 8080))
+    app.run(host="0.0.0.0", port=port, debug=False)
