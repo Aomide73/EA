@@ -4,6 +4,7 @@ set -euo pipefail
 export DISPLAY="${DISPLAY:-:99}"
 export WINEPREFIX="${WINEPREFIX:-/root/.wine}"
 export WINEARCH="${WINEARCH:-win64}"
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
 export PORT="${PORT:-8080}"
 
 MT5_EXE="/root/.wine/drive_c/Program Files/MetaTrader 5/terminal64.exe"
@@ -22,6 +23,10 @@ cleanup() {
 trap cleanup EXIT
 
 sleep 2
+
+# Initialize Wine prefix cleanly without Mono/Gecko popups
+wineboot -u || true
+sleep 5
 
 if [ -f "$MT5_EXE" ]; then
   if [ -f "$MT5_INI" ]; then
