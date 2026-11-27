@@ -4,6 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV DISPLAY=:99
 ENV WINEPREFIX=/root/.wine
 ENV WINEARCH=win64
+ENV WINEDLLOVERRIDES="mscoree,mshtml="
 ENV PORT=8080
 
 # 1. Install base tools + WineHQ stable
@@ -56,7 +57,6 @@ RUN if [ -f /tmp/python-3.10.11-embed-amd64.zip ]; then \
         unzip -q -o "$whl" -d /root/.wine/drive_c/Python310/Lib/site-packages; \
     done && \
     rm -rf /tmp/win_wheels
-
 
 WORKDIR /app
 
