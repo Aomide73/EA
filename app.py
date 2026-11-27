@@ -1203,7 +1203,18 @@ def test_mt5_init():
         if os.path.isdir(log_dir):
             files = sorted(os.listdir(log_dir))
             if files:
-                latest = os.path.join(log_dir, @app.route("/test-all", methods=["GET"])
+                latest = os.path.join(log_dir, files[-1])
+                with open(latest, "r", errors="replace") as f:
+                    res["mt5_terminal_log_tail"] = f.read()[-1500:]
+    except Exception as e:
+        res["error"] = str(e)
+        res["trace"] = traceback.format_exc()
+    finally:
+        close_mt5(mt5)
+    return jsonify(res), 200
+
+
+@app.route("/test-all", methods=["GET"])
 def test_all():
     if not is_authorized():
         return jsonify({"error": "Unauthorized"}), 401
@@ -1240,7 +1251,6 @@ def test_all():
         if account_info is not None:
             report["account"] = account_info._asdict()
 
-        # Optional: check a few symbols if needed
         symbols_to_check = ["EURUSD", "XAUUSD"]
         symbol_status = {}
         for sym in symbols_to_check:
@@ -1270,18 +1280,6 @@ def test_all():
                 pass
 
     return jsonify(report), 200
-files[-1])
-                with open(latest, "r", errors="replace") as f:
-                    res["mt5_terminal_log_tail"] = f.read()[-1500:]
-    except Exception as e:
-        res["error"] = str(e)
-        res["trace"] = traceback.format_exc()
-    finally:
-        close_mt5(mt5)
-    return jsonify(res), 200
-
-
-
 
 
 if __name__ == "__main__":
