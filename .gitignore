@@ -1,1 +1,8 @@
-terminal64.exe
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.env
+.venv/
+venv/
+*.log
