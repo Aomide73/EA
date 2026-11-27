@@ -71,15 +71,28 @@ def save_state(state):
 
 
 # --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
-def create_mt5_client(host="127.0.0.1", port=18812, retries=3, timeout=30):
+
+    
+
+def get_mt5():
+    """Connects to the local mt5linux bridge with a 120s RPyC sync timeout."""
+    mt5 = create_mt5_client(host="127.0.0.1", port=18812, retries=3, timeout=120)
+    try:
+        conn = getattr(mt5, "_MetaTrader5__conn", None)
+  def create_mt5_client(host="127.0.0.1", port=18812, retries=3, timeout=30):
     last_err = None
     orig_connect = rpyc.classic.connect
 
-    def _connect_with_cfg(h, p, **kwargs):
-        kwargs.setdefault("config", {})["sync_request_timeout"] = timeout
-        return orig_connect(h, p, **kwargs)
+    def _connect_with_timeout(h, p, *args, **kwargs):
+        conn = orig_connect(h, p, *args, **kwargs)
+        try:
+            if hasattr(conn, "_config") and isinstance(conn._config, dict):
+                conn._config["sync_request_timeout"] = timeout
+        except Exception:
+            pass
+        return conn
 
-    rpyc.classic.connect = _connect_with_cfg
+    rpyc.classic.connect = _connect_with_timeout
     try:
         for attempt in range(1, retries + 1):
             try:
@@ -97,10 +110,12 @@ def create_mt5_client(host="127.0.0.1", port=18812, retries=3, timeout=30):
 
 def connect_rpyc_with_retry(host="127.0.0.1", port=18812, retries=3, timeout=30):
     last_err = None
-    cfg = {"sync_request_timeout": timeout}
     for attempt in range(1, retries + 1):
         try:
-            return rpyc.classic.connect(host, port, config=cfg)
+            conn = rpyc.classic.connect(host, port)
+            if hasattr(conn, "_config") and isinstance(conn._config, dict):
+                conn._config["sync_request_timeout"] = timeout
+            return conn
         except Exception as exc:
             last_err = exc
             if "result expired" in str(exc).lower() and attempt < retries:
@@ -108,14 +123,7 @@ def connect_rpyc_with_retry(host="127.0.0.1", port=18812, retries=3, timeout=30)
                 continue
             raise
     raise last_err
-    
-
-def get_mt5():
-    """Connects to the local mt5linux bridge with a 120s RPyC sync timeout."""
-    mt5 = create_mt5_client(host="127.0.0.1", port=18812, retries=3, timeout=120)
-    try:
-        conn = getattr(mt5, "_MetaTrader5__conn", None)
-        if conn is not None and hasattr(conn, "_config"):
+      if conn is not None and hasattr(conn, "_config"):
             conn._config["sync_request_timeout"] = 120
     except Exception:
         pass
