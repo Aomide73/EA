@@ -57,8 +57,6 @@ RUN if [ -f /tmp/python-3.10.11-embed-amd64.zip ]; then \
     done && \
     rm -rf /tmp/win_wheels
 
-# Pre-initialize Wine prefix during build so first boot does not hang on wineboot
-RUN xvfb-run -a wineboot -u || true
 
 WORKDIR /app
 
