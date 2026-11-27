@@ -1,4 +1,5 @@
 flask
 gunicorn
-mt5linux
+mt5linux==0.1.9
+rpyc
 requests
