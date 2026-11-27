@@ -26,8 +26,8 @@ RUN pip3 install --no-cache-dir -r /app/requirements.txt
 COPY . /app
 
 # Place servers.dat where portable MT5 reads server configurations
-RUN mkdir -p /opt/mt5/Config
-COPY servers.dat /opt/mt5/Config/servers.dat
+RUN mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5/Config"
+COPY servers.dat "/root/.wine/drive_c/Program Files/MetaTrader 5/Config/servers.dat"
 
 RUN chmod +x /app/start.sh
 
