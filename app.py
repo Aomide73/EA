@@ -71,9 +71,6 @@ def save_state(state):
 
 
 # --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
-
-    
-
 def get_mt5():
     """Connects to the local mt5linux bridge with a 120s RPyC sync timeout."""
     mt5 = create_mt5_client(host="127.0.0.1", port=18812, retries=3, timeout=120)
