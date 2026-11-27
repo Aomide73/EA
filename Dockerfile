@@ -27,7 +27,7 @@ COPY . /app
 
 # Place servers.dat where portable MT5 reads server configurations
 RUN mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5/Config"
-COPY servers.dat "/root/.wine/drive_c/Program Files/MetaTrader 5/Config/servers.dat"
+COPY ["servers.dat", "/root/.wine/drive_c/Program Files/MetaTrader 5/Config/servers.dat"]
 
 RUN chmod +x /app/start.sh
 
