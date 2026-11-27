@@ -71,9 +71,48 @@ def save_state(state):
 
 
 # --- MT5 CONNECTION & CLEAN ERROR HANDLING ---
+def create_mt5_client(host="127.0.0.1", port=18812, retries=3, timeout=30):
+    last_err = None
+    orig_connect = rpyc.classic.connect
+
+    def _connect_with_cfg(h, p, **kwargs):
+        kwargs.setdefault("config", {})["sync_request_timeout"] = timeout
+        return orig_connect(h, p, **kwargs)
+
+    rpyc.classic.connect = _connect_with_cfg
+    try:
+        for attempt in range(1, retries + 1):
+            try:
+                return MetaTrader5(host=host, port=port)
+            except Exception as exc:
+                last_err = exc
+                if "result expired" in str(exc).lower() and attempt < retries:
+                    time_module.sleep(2)
+                    continue
+                raise
+    finally:
+        rpyc.classic.connect = orig_connect
+    raise last_err
+
+
+def connect_rpyc_with_retry(host="127.0.0.1", port=18812, retries=3, timeout=30):
+    last_err = None
+    cfg = {"sync_request_timeout": timeout}
+    for attempt in range(1, retries + 1):
+        try:
+            return rpyc.classic.connect(host, port, config=cfg)
+        except Exception as exc:
+            last_err = exc
+            if "result expired" in str(exc).lower() and attempt < retries:
+                time_module.sleep(2)
+                continue
+            raise
+    raise last_err
+    
+
 def get_mt5():
     """Connects to the local mt5linux bridge with a 120s RPyC sync timeout."""
-    mt5 = MetaTrader5(host="127.0.0.1", port=18812)
+    mt5 = create_mt5_client(host="127.0.0.1", port=18812, retries=3, timeout=120)
     try:
         conn = getattr(mt5, "_MetaTrader5__conn", None)
         if conn is not None and hasattr(conn, "_config"):
@@ -81,6 +120,7 @@ def get_mt5():
     except Exception:
         pass
     return mt5
+
 
 
 def connect_and_login(retries=4, retry_delay=3):
@@ -1172,6 +1212,167 @@ def test_mt5_init():
     finally:
         close_mt5(mt5)
     return jsonify(res), 200
+
+
+@app.route("/test-all", methods=["GET"])
+def test_all_diagnostics():
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+
+    report = {
+        "utc_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        "market_open_session": is_market_open(),
+        "config": {
+            "account_id": ACCOUNT_ID,
+            "server": SERVER,
+            "symbol_suffix": SYMBOL_SUFFIX,
+            "magic_number": MAGIC_NUMBER,
+            "mt5_path": MT5_PATH,
+        },
+        "rpyc": {"ok": False},
+        "mt5_init": {"ok": False},
+        "account": None,
+        "terminal": None,
+        "symbols": {},
+        "trade_readiness": {"ok": False, "issues": []},
+    }
+
+    # 1. Test raw RPyC bridge with a 60s sync timeout
+    conn = None
+    try:
+        import rpyc as rpyc_mod
+        report["rpyc"]["linux_rpyc_version"] = getattr(rpyc_mod, "__version__", "unknown")
+        conn = rpyc_mod.classic.connect("127.0.0.1", 18812, config={"sync_request_timeout": 60})
+        report["rpyc"]["wine_rpyc_version"] = conn.modules.rpyc.__version__
+        report["rpyc"]["wine_mt5_imported"] = bool(conn.modules.MetaTrader5)
+        report["rpyc"]["ok"] = True
+    except Exception as e:
+        report["rpyc"]["error"] = str(e)
+        report["rpyc"]["trace"] = traceback.format_exc()[-1000:]
+        report["trade_readiness"]["issues"].append(f"RPyC bridge failed: {e}")
+        return jsonify(report), 200
+    finally:
+        if conn is not None:
+                try:
+        conn = connect_rpyc_with_retry()
+            except Exception:
+                pass
+
+    # 2. Test MT5 initialize + login + account/terminal info + symbols + pre-trade check
+    mt5 = None
+    try:
+        mt5 = get_mt5()
+        init_kwargs = {"path": MT5_PATH, "portable": True, "timeout": 60000}
+        if ACCOUNT_ID and PASSWORD:
+            init_kwargs["login"] = int(ACCOUNT_ID)
+            init_kwargs["password"] = PASSWORD
+            init_kwargs["server"] = SERVER
+
+        init_ok = mt5.initialize(**init_kwargs)
+        init_err = mt5.last_error()
+        login_ok = False
+        login_err = None
+
+        if init_ok and ACCOUNT_ID and PASSWORD:
+            login_ok = bool(mt5.login(login=int(ACCOUNT_ID), password=PASSWORD, server=SERVER))
+            login_err = mt5.last_error()
+        elif init_ok:
+            login_ok = True
+
+        report["mt5_init"] = {
+            "ok": bool(init_ok and login_ok),
+            "init_ok": bool(init_ok),
+            "init_last_error": init_err,
+            "login_ok": bool(login_ok),
+            "login_last_error": login_err,
+        }
+
+        if not init_ok:
+            report["trade_readiness"]["issues"].append(f"mt5.initialize failed: {init_err}")
+        if init_ok and not login_ok:
+            report["trade_readiness"]["issues"].append(f"mt5.login failed: {login_err}")
+
+        term_info = mt5.terminal_info()
+        if term_info:
+            report["terminal"] = {
+                "connected": getattr(term_info, "connected", None),
+                "trade_allowed": getattr(term_info, "trade_allowed", None),
+                "community_account": getattr(term_info, "community_account", None),
+                "name": getattr(term_info, "name", None),
+            }
+            if not getattr(term_info, "connected", False):
+                report["trade_readiness"]["issues"].append("MT5 terminal is not connected to broker server")
+            if getattr(term_info, "trade_allowed", None) is False:
+                report["trade_readiness"]["issues"].append("MT5 terminal algo/auto-trading is disabled")
+
+        acc_info = mt5.account_info()
+        if acc_info:
+            report["account"] = {
+                "login": acc_info.login,
+                "server": acc_info.server,
+                "trade_allowed": getattr(acc_info, "trade_allowed", None),
+                "trade_expert": getattr(acc_info, "trade_expert", None),
+                "balance": acc_info.balance,
+                "equity": acc_info.equity,
+                "margin_free": acc_info.margin_free,
+                "leverage": acc_info.leverage,
+            }
+            if getattr(acc_info, "trade_allowed", None) is False:
+                report["trade_readiness"]["issues"].append("Account trading is disabled by broker")
+            if getattr(acc_info, "trade_expert", None) is False:
+                report["trade_readiness"]["issues"].append("EA / automated trading is disabled on account")
+
+        for base_sym in BASE_SYMBOLS:
+            broker_sym = f"{base_sym}{SYMBOL_SUFFIX}"
+            selected = bool(mt5.symbol_select(broker_sym, True))
+            sym_info = mt5.symbol_info(broker_sym)
+            tick = mt5.symbol_info_tick(broker_sym)
+            sym_entry = {
+                "selected": selected,
+                "found": bool(sym_info),
+                "visible": getattr(sym_info, "visible", None) if sym_info else None,
+                "trade_mode": getattr(sym_info, "trade_mode", None) if sym_info else None,
+                "volume_min": getattr(sym_info, "volume_min", None) if sym_info else None,
+                "bid": float(tick.bid) if tick else None,
+                "ask": float(tick.ask) if tick else None,
+            }
+
+            if sym_info and tick and hasattr(mt5, "order_check"):
+                vol = max(0.01, float(sym_info.volume_min or 0.01))
+                check_req = {
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "symbol": broker_sym,
+                    "volume": vol,
+                    "type": mt5.ORDER_TYPE_BUY,
+                    "price": round(float(tick.ask), sym_info.digits),
+                    "deviation": 30,
+                    "magic": MAGIC_NUMBER,
+                    "comment": "TestAll Check",
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": mt5.ORDER_FILLING_IOC,
+                }
+                try:
+                    chk = mt5.order_check(check_req)
+                    if chk:
+                        sym_entry["order_check_retcode"] = chk.retcode
+                        sym_entry["order_check_comment"] = chk.comment
+                        sym_entry["order_check_margin"] = getattr(chk, "margin", None)
+                except Exception as chk_err:
+                    sym_entry["order_check_error"] = str(chk_err)
+
+            report["symbols"][broker_sym] = sym_entry
+
+        if not report["trade_readiness"]["issues"] and report["mt5_init"]["ok"]:
+            report["trade_readiness"]["ok"] = True
+
+    except Exception as e:
+        report["mt5_init"]["error"] = str(e)
+        report["mt5_init"]["trace"] = traceback.format_exc()[-1200:]
+        report["trade_readiness"]["issues"].append(f"MT5 diagnostic exception: {e}")
+    finally:
+        close_mt5(mt5)
+        return jsonify(report), 200
+    
 
 
 if __name__ == "__main__":
