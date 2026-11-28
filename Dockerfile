@@ -62,7 +62,8 @@ WORKDIR /app
 
 # 3. Install Linux Python dependencies
 COPY requirements.txt /app/requirements.txt
-RUN pip3 install --no-cache-dir -r /app/requirements.txt
+RUN pip3 install --no-cache-dir -r /app/requirements.txt && \
+    pip3 install --no-cache-dir --no-deps mt5linux==0.1.9
 
 # 4. Copy app files and unpack MT5 terminal + servers.dat
 COPY . /app
