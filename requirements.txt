@@ -3,3 +3,4 @@ gunicorn
 mt5linux==0.1.9
 rpyc==5.0.1
 requests
+Pillow

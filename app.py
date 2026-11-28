@@ -1106,6 +1106,55 @@ def force_test_trade():
         close_mt5(mt5)
 
 
+@app.route("/debug/mt5", methods=["GET"])
+def debug_mt5():
+    """Terminal diagnostics: wine processes and the tail of the terminal logs."""
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    import glob
+    import subprocess
+    info = {}
+    try:
+        out = subprocess.run(["ps", "-eo", "pid,etime,args"], capture_output=True, text=True, timeout=10).stdout
+        info["processes"] = [l.strip() for l in out.splitlines() if "terminal64" in l or "python.exe" in l or "Xvfb" in l]
+    except Exception as e:
+        info["processes_error"] = str(e)
+    base = "/root/.wine/drive_c/Program Files/MetaTrader 5"
+    logs = {}
+    for pattern in ("logs/*.log", "MQL5/Logs/*.log", "Logs/*.log"):
+        for path in sorted(glob.glob(os.path.join(base, pattern)))[-3:]:
+            try:
+                with open(path, "rb") as f:
+                    data = f.read()[-6000:]
+                text = data.decode("utf-16", "ignore") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8", "ignore")
+                logs[path.replace(base + "/", "")] = text.splitlines()[-40:]
+            except Exception as e:
+                logs[path] = [f"read error: {e}"]
+    info["logs"] = logs
+    try:
+        with open("/tmp/mt5_terminal.log", "r", errors="ignore") as f:
+            info["wine_terminal_output"] = f.read().splitlines()[-40:]
+    except Exception:
+        info["wine_terminal_output"] = []
+    return jsonify(info), 200
+
+
+@app.route("/debug/screen.png", methods=["GET"])
+def debug_screen():
+    """Screenshot of the virtual display, to spot dialogs blocking the terminal."""
+    if not is_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
+    try:
+        import io
+        from PIL import ImageGrab
+        img = ImageGrab.grab(xdisplay=os.environ.get("DISPLAY", ":99"))
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        return app.response_class(buf.getvalue(), mimetype="image/png")
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/test-rpyc", methods=["GET"])
 def test_rpyc_bridge():
     if not is_authorized():
