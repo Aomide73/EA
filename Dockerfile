@@ -63,7 +63,7 @@ WORKDIR /app
 # 3. Install Linux Python dependencies
 COPY requirements.txt /app/requirements.txt
 RUN pip3 install --no-cache-dir -r /app/requirements
-    pip3 download --only-binary=:all: --platform win_amd64 --python-version 3.10 \
+RUN pip3 download --only-binary=:all: --platform win_amd64 --python-version 3.10 \
         -d /tmp/win_wheels "numpy==1.26.4" MetaTrader5 rpyc==5.0.1 && \
     for whl in /tmp/win_wheels/*.whl; do \
         unzip -q -o "$whl" -d /root/.wine/drive_c/Python310/Lib/site-packages; \
