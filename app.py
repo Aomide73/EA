@@ -136,11 +136,13 @@ def connect_and_login(retries=4, retry_delay=3):
         mt5 = None
         try:
             mt5 = get_mt5()
-            init_kwargs = {
-                "path": MT5_PATH,
-                "portable": True,
-                "timeout": 60000
-            }
+            # Odd attempts launch/attach by path; even attempts attach to the
+            # terminal already started by start.sh (avoids a second instance
+            # fighting over the portable data folder).
+            init_kwargs = {"timeout": 60000}
+            if attempt % 2 == 1:
+                init_kwargs["path"] = MT5_PATH
+                init_kwargs["portable"] = True
             if ACCOUNT_ID and PASSWORD:
                 init_kwargs["login"] = int(ACCOUNT_ID)
                 init_kwargs["password"] = PASSWORD
