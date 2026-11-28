@@ -10,6 +10,7 @@ export PORT="${PORT:-8080}"
 
 MT5_EXE="/root/.wine/drive_c/Program Files/MetaTrader 5/terminal64.exe"
 MT5_INI="/app/mt5_config.ini"
+MT5_INI_RUNTIME="/tmp/mt5_config.ini"
 WINE_PY="/root/.wine/drive_c/Python310/python.exe"
 
 XVFB_PID=""
@@ -37,9 +38,21 @@ sleep 2
 wineboot -u || true
 sleep 5
 
+# Build the runtime config from env vars so credentials are not stored in the repo
+if [ -f "$MT5_INI" ]; then
+  if [ -n "${MT5_ACCOUNT_ID:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; then
+    {
+      printf '[Common]\nLogin=%s\nPassword=%s\nServer=%s\n' "$MT5_ACCOUNT_ID" "$MT5_PASSWORD" "${MT5_SERVER:-Headway-Demo}"
+      grep -v -E '^(\[Common\]|Login=|Password=|Server=)' "$MT5_INI"
+    } > "$MT5_INI_RUNTIME"
+  else
+    grep -v -E '^(Login|Password)=' "$MT5_INI" > "$MT5_INI_RUNTIME"
+  fi
+fi
+
 if [ -f "$MT5_EXE" ]; then
-  if [ -f "$MT5_INI" ]; then
-    wine "$MT5_EXE" /portable /config:"Z:\\app\\mt5_config.ini" >/tmp/mt5_terminal.log 2>&1 &
+  if [ -f "$MT5_INI_RUNTIME" ]; then
+    wine "$MT5_EXE" /portable /config:"Z:\\tmp\\mt5_config.ini" >/tmp/mt5_terminal.log 2>&1 &
   else
     wine "$MT5_EXE" /portable >/tmp/mt5_terminal.log 2>&1 &
   fi
