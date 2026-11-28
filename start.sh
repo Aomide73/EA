@@ -5,7 +5,7 @@ export DISPLAY="${DISPLAY:-:99}"
 export WINEPREFIX="${WINEPREFIX:-/root/.wine}"
 export WINEARCH="${WINEARCH:-win64}"
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
-export WINEDEBUG="${WINEDEBUG:--all}"
+export WINEDEBUG="${WINEDEBUG:-err+all}"
 export PORT="${PORT:-8080}"
 
 MT5_EXE="/root/.wine/drive_c/Program Files/MetaTrader 5/terminal64.exe"
@@ -28,7 +28,7 @@ trap cleanup EXIT
 # Remove stale X11 lock files from prior runs
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
 
-Xvfb "$DISPLAY" -screen 0 1024x768x16 -nolisten tcp &
+Xvfb "$DISPLAY" -screen 0 1280x1024x24 -nolisten tcp &
 XVFB_PID=$!
 
 sleep 2
@@ -39,12 +39,31 @@ sleep 5
 
 if [ -f "$MT5_EXE" ]; then
   if [ -f "$MT5_INI" ]; then
-    wine "$MT5_EXE" /portable /config:"Z:\\app\\mt5_config.ini" &
+    wine "$MT5_EXE" /portable /config:"Z:\\app\\mt5_config.ini" >/tmp/mt5_terminal.log 2>&1 &
   else
-    wine "$MT5_EXE" /portable &
+    wine "$MT5_EXE" /portable >/tmp/mt5_terminal.log 2>&1 &
   fi
   MT5_PID=$!
-  sleep 14
+  # wine forks, so check for the real terminal64.exe process instead of $MT5_PID
+  TERMINAL_UP=0
+  for _ in $(seq 1 60); do
+    if pgrep -f terminal64.exe >/dev/null 2>&1; then
+      TERMINAL_UP=1
+      break
+    fi
+    sleep 1
+  done
+  if [ "$TERMINAL_UP" -ne 1 ]; then
+    echo "Error: terminal64.exe did not start. Wine output:" >&2
+    cat /tmp/mt5_terminal.log >&2 || true
+  else
+    echo "terminal64.exe is running; giving it 30s to finish initialising."
+    sleep 30
+    if ! pgrep -f terminal64.exe >/dev/null 2>&1; then
+      echo "Error: terminal64.exe exited during startup. Wine output:" >&2
+      cat /tmp/mt5_terminal.log >&2 || true
+    fi
+  fi
 else
   echo "Warning: MT5 executable not found at $MT5_EXE"
 fi
