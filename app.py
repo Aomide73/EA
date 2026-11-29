@@ -15,14 +15,36 @@ app = Flask(__name__)
 # --- CONFIGURATIONS & SAFETY LOCKS ---
 BASE_SYMBOLS = ["BTCUSD", "XAUUSD", "GBPUSD", "EURUSD", "AUDUSD"]
 SYMBOL_SUFFIX = os.environ.get("SYMBOL_SUFFIX", "")
-SESSION_START = time(8, 0)
-SESSION_END = time(18, 0)
 MAGIC_NUMBER = 202601
 
-ACCOUNT_ID = int(os.environ.get("MT5_ACCOUNT_ID", "5957112"))
-PASSWORD = os.environ.get("MT5_PASSWORD", "_Famsidd7_")
-SERVER = os.environ.get("MT5_SERVER", "Headway-Demo")
-API_SECRET = os.environ.get("API_SECRET", "change-me-in-railway")
+# Trading window (UTC, Mon-Fri) and risk tiers. All overridable from Railway variables.
+def _env_float(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+TRADE_START = time(int(_env_float("TRADE_START_HOUR", 6)), 0)
+TRADE_END = time(int(_env_float("TRADE_END_HOUR", 22)), 0)
+PEAK_START = time(int(_env_float("PEAK_START_HOUR", 8)), 0)
+PEAK_END = time(int(_env_float("PEAK_END_HOUR", 18)), 0)
+PEAK_RISK_MIN_PCT = _env_float("PEAK_RISK_MIN_PCT", 35)
+PEAK_RISK_MAX_PCT = _env_float("PEAK_RISK_MAX_PCT", 40)
+OFFPEAK_RISK_PCT = _env_float("OFFPEAK_RISK_PCT", 5)
+MAX_TOTAL_RISK_PCT = _env_float("MAX_TOTAL_RISK_PCT", 100)  # cap on summed open risk across all positions
+MIN_STRATEGY_WIN_RATE = _env_float("MIN_STRATEGY_WIN_RATE", 90)
+
+# Login details come only from Railway variables. No defaults live in the code.
+MISSING_ENV = [n for n in ("MT5_ACCOUNT_ID", "MT5_PASSWORD", "MT5_SERVER", "API_SECRET") if not os.environ.get(n, "").strip()]
+try:
+    ACCOUNT_ID = int(os.environ.get("MT5_ACCOUNT_ID", "").strip() or 0)
+except ValueError:
+    ACCOUNT_ID = 0
+    MISSING_ENV.append("MT5_ACCOUNT_ID (not a number)")
+PASSWORD = os.environ.get("MT5_PASSWORD", "")
+SERVER = os.environ.get("MT5_SERVER", "")
+API_SECRET = os.environ.get("API_SECRET", "")
 MT5_PATH = "C:\\Program Files\\MetaTrader 5\\terminal64.exe"
 
 STATE_FILE = os.environ.get("STRATEGY_STATE_PATH", "/tmp/strategy_lab_state.json")
@@ -131,6 +153,8 @@ def get_mt5():
 
 def connect_and_login(retries=4, retry_delay=3):
     """Connects to mt5linux, initializes MT5, and logs into the configured account/server."""
+    if not (ACCOUNT_ID and PASSWORD and SERVER):
+        raise RuntimeError(f"Missing Railway variables: {', '.join(MISSING_ENV) or 'MT5 login'}")
     last_err = None
     for attempt in range(1, retries + 1):
         mt5 = None
@@ -231,11 +255,84 @@ def default_state():
 
 
 def is_market_open():
-    """Checks if current UTC time is within Monday-Friday 08:00-18:00 UTC."""
+    """Checks if current UTC time is inside the trading window (default Mon-Fri 06:00-22:00 UTC)."""
     now = datetime.now(timezone.utc)
     if now.weekday() in (5, 6):
         return False
-    return SESSION_START <= now.time() <= SESSION_END
+    return TRADE_START <= now.time() < TRADE_END
+
+
+def is_peak_hours():
+    """Peak window (default Mon-Fri 08:00-18:00 UTC) allows the large risk tier."""
+    now = datetime.now(timezone.utc)
+    if now.weekday() in (5, 6):
+        return False
+    return PEAK_START <= now.time() < PEAK_END
+
+
+def current_risk_pct(win_rate=None):
+    """Percent of equity risked per trade: 5% outside peak; 35-40% inside peak (scaled by strategy win rate)."""
+    if not is_peak_hours():
+        return OFFPEAK_RISK_PCT
+    if win_rate is None:
+        return PEAK_RISK_MIN_PCT
+    span = max(0.0, 100.0 - MIN_STRATEGY_WIN_RATE) or 1.0
+    frac = min(1.0, max(0.0, (float(win_rate) - MIN_STRATEGY_WIN_RATE) / span))
+    return round(PEAK_RISK_MIN_PCT + frac * (PEAK_RISK_MAX_PCT - PEAK_RISK_MIN_PCT), 2)
+
+
+def _loss_per_lot(sym_info, entry, sl):
+    """Account-currency loss for 1 lot if price moves from entry to sl."""
+    tick_size = float(getattr(sym_info, "trade_tick_size", 0) or getattr(sym_info, "point", 0) or 0)
+    tick_value = float(getattr(sym_info, "trade_tick_value_loss", 0) or getattr(sym_info, "trade_tick_value", 0) or 0)
+    if tick_size <= 0 or tick_value <= 0:
+        return 0.0
+    return abs(float(entry) - float(sl)) / tick_size * tick_value
+
+
+def open_risk_pct(mt5, equity):
+    """Summed risk (% of equity) of this EA's open positions, measured to their stop loss."""
+    total = 0.0
+    for pos in get_open_ea_positions(mt5):
+        if not pos.sl:
+            continue
+        info = mt5.symbol_info(pos.symbol)
+        if info:
+            total += _loss_per_lot(info, pos.price_open, pos.sl) * float(pos.volume)
+    return (total / equity * 100.0) if equity > 0 else 0.0
+
+
+def calc_volume_for_risk(mt5, sym_info, order_type, price, sl, risk_pct):
+    """Lot size so a stop-out loses ~risk_pct of equity. Returns (volume, detail) or (None, reason)."""
+    acct = mt5.account_info()
+    if not acct or float(acct.equity) <= 0:
+        return None, "no account equity"
+    equity = float(acct.equity)
+    lpl = _loss_per_lot(sym_info, price, sl)
+    if lpl <= 0:
+        return None, "cannot compute loss per lot"
+    vmin = float(sym_info.volume_min)
+    vmax = float(sym_info.volume_max)
+    step = float(sym_info.volume_step) or vmin
+    risk_money = equity * risk_pct / 100.0
+    vol = risk_money / lpl
+    vol = max(vmin, min(vmax, int(vol / step) * step))
+    if vmin * lpl > risk_money * 1.5:
+        return None, f"minimum lot {vmin} risks {round(vmin * lpl / equity * 100, 2)}% of equity, above the {risk_pct}% target"
+    margin = mt5.order_calc_margin(order_type, sym_info.name, vol, price)
+    free = float(acct.margin_free)
+    while margin is not None and margin > free * 0.95 and vol > vmin:
+        vol = max(vmin, int((vol * 0.9) / step) * step)
+        margin = mt5.order_calc_margin(order_type, sym_info.name, vol, price)
+    vol = round(vol, 8)
+    return vol, {
+        "equity": equity,
+        "risk_pct_target": risk_pct,
+        "risk_pct_actual": round(vol * lpl / equity * 100.0, 2),
+        "volume": vol,
+        "margin": margin,
+        "open_risk_pct": round(open_risk_pct(mt5, equity), 2),
+    }
 
 
 def get_open_ea_positions(mt5, broker_symbol=None):
@@ -251,8 +348,8 @@ def has_open_position(mt5, broker_symbol):
 
 
 # --- ORDER EXECUTION & MODIFICATION ---
-def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp, comment="Railway SMC EA"):
-    """Sends a market order to MT5 using supported broker filling modes."""
+def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp, comment="Railway SMC EA", risk_pct=None):
+    """Sends a market order. risk_pct sizes the lot to that % of equity; None keeps the minimum lot."""
     try:
         mt5.symbol_select(broker_symbol, True)
         sym_info = mt5.symbol_info(broker_symbol)
@@ -266,6 +363,17 @@ def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp, comment="Railway 
         price = float(tick.ask) if is_buy else float(tick.bid)
         digits = sym_info.digits
         volume = max(0.01, float(sym_info.volume_min))
+        sizing = None
+        if risk_pct is not None:
+            vol, sizing = calc_volume_for_risk(mt5, sym_info, order_type, price, sl, float(risk_pct))
+            if vol is None:
+                log_event("WARN", "RISK_SIZING", f"{broker_symbol} trade skipped: {sizing}")
+                return {"success": False, "error": f"risk sizing refused: {sizing}"}
+            if sizing["open_risk_pct"] + sizing["risk_pct_actual"] > MAX_TOTAL_RISK_PCT:
+                log_event("WARN", "RISK_CAP", f"{broker_symbol} trade skipped: open risk {sizing['open_risk_pct']}% + new {sizing['risk_pct_actual']}% exceeds cap {MAX_TOTAL_RISK_PCT}%")
+                return {"success": False, "error": "total open risk cap reached"}
+            volume = vol
+            log_event("INFO", "RISK_SIZING", f"{broker_symbol} sized {volume} lots", sizing)
 
         base_request = {
             "action": mt5.TRADE_ACTION_DEAL,
@@ -517,6 +625,15 @@ CANDIDATE_PATTERNS = [
     {"id": "SWEEP_FVG_50R", "rr": 50.0, "sweep_lookback": 20, "impulse_mult": 2.4},
     {"id": "HTF_OB_EXPANSION_10R", "rr": 10.0, "sweep_lookback": 8, "impulse_mult": 1.6},
     {"id": "HTF_OB_EXPANSION_50R", "rr": 50.0, "sweep_lookback": 15, "impulse_mult": 2.2},
+    # Extra candidates: any of these that reaches >= 90% over 14 days of shadow trading is promoted to live.
+    {"id": "SWEEP_FVG_3R", "rr": 3.0, "sweep_lookback": 12, "impulse_mult": 1.8},
+    {"id": "SWEEP_FVG_5R", "rr": 5.0, "sweep_lookback": 12, "impulse_mult": 1.8},
+    {"id": "SWEEP_FVG_20R", "rr": 20.0, "sweep_lookback": 16, "impulse_mult": 2.1},
+    {"id": "HTF_OB_EXPANSION_3R", "rr": 3.0, "sweep_lookback": 8, "impulse_mult": 1.6},
+    {"id": "HTF_OB_EXPANSION_5R", "rr": 5.0, "sweep_lookback": 8, "impulse_mult": 1.6},
+    {"id": "HTF_OB_EXPANSION_20R", "rr": 20.0, "sweep_lookback": 12, "impulse_mult": 1.9},
+    {"id": "TIGHT_SWEEP_FVG_5R", "rr": 5.0, "sweep_lookback": 6, "impulse_mult": 2.0},
+    {"id": "WIDE_SWEEP_FVG_10R", "rr": 10.0, "sweep_lookback": 30, "impulse_mult": 1.5},
 ]
 
 
@@ -585,7 +702,7 @@ def check_candidate_pattern_signal(rates, pattern_cfg):
 
 def run_5min_discovery_and_shadow_test(mt5, state):
     """
-    Runs every 5 minutes WITHOUT placing live trades:
+    Runs every 5 minutes (shadow tests only; live orders are placed by execute_promoted_strategies):
     1. Scans M30 candle history (7000 -> 6000 -> 3000 -> 2000 fallback) for 1:10 and 1:50 RR patterns.
     2. Tracks shadow predictions over 14 days.
     3. Promotes patterns with >= 90% accuracy after >= 14 days (minimum 10 resolved trades).
@@ -681,7 +798,7 @@ def run_5min_discovery_and_shadow_test(mt5, state):
             created_dt = datetime.fromisoformat(strat["created_at"])
             days_tested = (now - created_dt).total_seconds() / 86400.0
 
-            if not strat["active_live"] and days_tested >= 14.0 and total >= 10 and win_rate >= 90.0:
+            if not strat["active_live"] and days_tested >= 14.0 and total >= 10 and win_rate >= MIN_STRATEGY_WIN_RATE:
                 strat["active_live"] = True
                 log_event(
                     "INFO",
@@ -689,6 +806,95 @@ def run_5min_discovery_and_shadow_test(mt5, state):
                     f"{pat_key} passed 14-day shadow validation ({win_rate}% accuracy) and is now LIVE!",
                     {"rr": strat["rr"], "wins": wins, "losses": losses}
                 )
+
+
+# --- LIVE EXECUTION OF PROMOTED STRATEGIES + LEARNING FROM LIVE RESULTS ---
+def try_promoted_strategy_trade(mt5, state, broker_symbol):
+    """Places a trade if any promoted (>=90% win rate) strategy signals on M30. Returns True if one was sent."""
+    if has_open_position(mt5, broker_symbol):
+        return False
+    rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M30, 0, 60)
+    if rates is None or len(rates) < 35:
+        return False
+    bar_time = int(rates[-1][0])
+    for pat in CANDIDATE_PATTERNS:
+        pat_key = f"{pat['id']}_{broker_symbol}"
+        meta = state["discovered_strategies"].get(pat_key, {})
+        if not meta.get("active_live") or meta.get("win_rate", 0) < MIN_STRATEGY_WIN_RATE:
+            continue
+        if meta.get("last_exec_bar") == bar_time:
+            continue  # already acted on this M30 candle
+        sig = check_candidate_pattern_signal(rates, pat)
+        if not sig:
+            continue
+        meta["last_exec_bar"] = bar_time
+        rationale = f"Promoted {pat['id']} (1:{int(sig['rr'])} RR | {meta.get('win_rate')}% win rate)"
+        log_trade_to_console(broker_symbol, sig["action"], sig["entry"], sig["sl"], sig["tp"], rationale)
+        res = send_headway_mt5_trade(
+            mt5, broker_symbol, sig["action"], sig["sl"], sig["tp"],
+            comment=f"LAB_{pat['id']}",
+            risk_pct=current_risk_pct(meta.get("win_rate"))
+        )
+        log_event("INFO", "EXECUTION", f"{broker_symbol} Promoted Strategy execution", res)
+        return bool(res.get("success"))
+    return False
+
+
+def execute_promoted_strategies(mt5, state):
+    """5-minute pass: for each symbol, trade promoted strategies inside the trading window."""
+    if not is_market_open():
+        return
+    for base_symbol in BASE_SYMBOLS:
+        broker_symbol = f"{base_symbol}{SYMBOL_SUFFIX}"
+        try:
+            if mt5.symbol_select(broker_symbol, True):
+                try_promoted_strategy_trade(mt5, state, broker_symbol)
+        except Exception as e:
+            log_event("ERROR", "EXEC_5M", f"{broker_symbol} promoted-strategy pass failed: {e}")
+
+
+def learn_from_live_results(mt5, state):
+    """Feeds closed live LAB_ trades back into each strategy. Demotes (and restarts validation) if live win rate < 90%."""
+    now = datetime.now(timezone.utc)
+    seen = state.setdefault("live_deals_seen", [])
+    try:
+        deals = mt5.history_deals_get(now - timedelta(days=7), now)
+    except Exception as e:
+        log_event("WARN", "LEARN", f"Could not read deal history: {e}")
+        return
+    if not deals:
+        return
+    for d in deals:
+        try:
+            if d.magic != MAGIC_NUMBER or d.entry != mt5.DEAL_ENTRY_OUT or d.ticket in seen:
+                continue
+            seen.append(d.ticket)
+            # the closing deal's comment is set by the broker (e.g. [sl 1.2345]); find the opening deal for our tag
+            pat_id = None
+            for o in deals:
+                if o.position_id == d.position_id and o.entry == mt5.DEAL_ENTRY_IN and str(o.comment).startswith("LAB_"):
+                    pat_id = str(o.comment)[4:]
+                    break
+            if not pat_id:
+                continue
+            meta = state["discovered_strategies"].get(f"{pat_id}_{d.symbol}")
+            if not meta:
+                continue
+            won = float(d.profit) > 0
+            meta["live_wins"] = meta.get("live_wins", 0) + (1 if won else 0)
+            meta["live_losses"] = meta.get("live_losses", 0) + (0 if won else 1)
+            total = meta["live_wins"] + meta["live_losses"]
+            live_wr = round(meta["live_wins"] / total * 100.0, 2)
+            meta["live_win_rate"] = live_wr
+            log_event("INFO", "LEARN", f"{pat_id} {d.symbol} live result {'WIN' if won else 'LOSS'} ({live_wr}% over {total} live trades)")
+            if meta.get("active_live") and total >= 5 and live_wr < MIN_STRATEGY_WIN_RATE:
+                meta["active_live"] = False
+                meta["created_at"] = now.isoformat()  # restart the 14-day validation clock
+                meta["live_wins"] = meta["live_losses"] = 0
+                log_event("WARN", "STRATEGY_DEMOTED", f"{pat_id}_{d.symbol} live win rate {live_wr}% < {MIN_STRATEGY_WIN_RATE}%; back to shadow validation")
+        except Exception as e:
+            log_event("WARN", "LEARN", f"Deal processing error: {e}")
+    del seen[:-500]
 
 
 # --- ACTIVE TRADE GUARDIAN (SL SWEEP RE-ENTRY + H1 POI TP EXTENSION) ---
@@ -783,7 +989,8 @@ def monitor_active_trades_and_reentries(mt5, state):
                         last_dir,
                         new_sl,
                         last_tp,
-                        comment="CRT SMC SL-Sweep ReEntry"
+                        comment="CRT SMC SL-Sweep ReEntry",
+                        risk_pct=current_risk_pct()
                     )
                     mem["reentries_count"] = reentries + 1
                     guardian[broker_symbol] = mem
@@ -800,7 +1007,7 @@ def monitor_active_trades_and_reentries(mt5, state):
 
 # --- BACKGROUND SCANNERS (5-MIN WATCHDOG + 15-MIN EXECUTION) ---
 def five_minute_market_watch():
-    """Runs every 5 minutes: updates discovery lab, shadow predictions, and active trade guardian."""
+    """Runs every 5 minutes: discovery lab, learning from live results, trade guardian, then places promoted-strategy trades."""
     if not scan_lock.acquire(blocking=False):
         return
     mt5 = None
@@ -808,7 +1015,9 @@ def five_minute_market_watch():
         mt5 = connect_and_login()
         state = load_state()
         run_5min_discovery_and_shadow_test(mt5, state)
+        learn_from_live_results(mt5, state)
         monitor_active_trades_and_reentries(mt5, state)
+        execute_promoted_strategies(mt5, state)
         save_state(state)
     except Exception as e:
         log_event("ERROR", "WATCH_5M", f"5-minute market watch error: {e}")
@@ -866,35 +1075,13 @@ def background_scan_and_trade():
                             smc_setup["action"],
                             smc_setup["sl"],
                             smc_setup["tp"],
-                            comment="CRT HTF-LTF SMC"
+                            comment="CRT HTF-LTF SMC",
+                            risk_pct=current_risk_pct()
                         )
                         log_event("INFO", "EXECUTION", f"{broker_symbol} SMC execution result", res)
                         continue
 
-                m5_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M30, 0, 60)  # M30, same timeframe the strategies are validated on
-                for pat in CANDIDATE_PATTERNS:
-                    pat_key = f"{pat['id']}_{broker_symbol}"
-                    strat_meta = state["discovered_strategies"].get(pat_key, {})
-                    if strat_meta.get("active_live"):
-                        sig = check_candidate_pattern_signal(m5_rates, pat)
-                        if sig:
-                            rationale = (
-                                f"Promoted Strategy {pat['id']} (1:{int(sig['rr'])} RR | "
-                                f"{strat_meta.get('win_rate')}% 14d WinRate)"
-                            )
-                            log_trade_to_console(
-                                broker_symbol, sig["action"], sig["entry"], sig["sl"], sig["tp"], rationale
-                            )
-                            res = send_headway_mt5_trade(
-                                mt5,
-                                broker_symbol,
-                                sig["action"],
-                                sig["sl"],
-                                sig["tp"],
-                                comment=f"LAB_{pat['id']}"
-                            )
-                            log_event("INFO", "EXECUTION", f"{broker_symbol} Promoted Strategy execution", res)
-                            break
+                try_promoted_strategy_trade(mt5, state, broker_symbol)
 
             except Exception as sym_err:
                 log_event("ERROR", "SYMBOL_SCAN", f"Error scanning {broker_symbol}: {sym_err}")
@@ -928,8 +1115,11 @@ def auto_scheduler_loop():
             if is_market_open():
                 background_scan_and_trade()
             else:
-                log_event("INFO", "SCHEDULER", "Outside trading window (08:00-18:00 UTC Mon-Fri).")
+                log_event("INFO", "SCHEDULER", "Outside trading window ({:%H:%M}-{:%H:%M} UTC Mon-Fri).".format(TRADE_START, TRADE_END))
 
+
+if MISSING_ENV:
+    log_event("ERROR", "CONFIG", f"Missing Railway variables: {', '.join(MISSING_ENV)}. Trading and login are disabled until they are set.")
 
 threading.Thread(target=auto_scheduler_loop, daemon=True).start()
 
@@ -938,7 +1128,7 @@ threading.Thread(target=auto_scheduler_loop, daemon=True).start()
 def is_authorized():
     """Validates API key passed via query string (?key=...) or X-API-Key header."""
     token = request.args.get("key") or request.headers.get("X-API-Key")
-    return token == API_SECRET
+    return bool(API_SECRET) and token == API_SECRET
 
 
 @app.route("/", methods=["GET"])
@@ -948,6 +1138,9 @@ def status():
     return jsonify({
         "status": "Headway MT5 Container Active",
         "market_open": is_market_open(),
+        "peak_hours": is_peak_hours(),
+        "risk_pct_now": current_risk_pct(),
+        "missing_env": MISSING_ENV,
         "utc_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         "last_5m_scan": state.get("last_5m_scan"),
         "promoted_strategies_live": promoted_count,
@@ -1057,7 +1250,7 @@ def auto_scan_all_pairs():
     if not is_market_open():
         return jsonify({
             "status": "Blocked",
-            "reason": "Outside trading hours (08:00-18:00 UTC) or weekend"
+            "reason": "Outside trading hours ({:%H:%M}-{:%H:%M} UTC Mon-Fri)".format(TRADE_START, TRADE_END)
         }), 200
 
     threading.Thread(target=background_scan_and_trade, daemon=True).start()
