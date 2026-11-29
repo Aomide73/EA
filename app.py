@@ -32,7 +32,6 @@ PEAK_END = time(int(_env_float("PEAK_END_HOUR", 18)), 0)
 PEAK_RISK_MIN_PCT = _env_float("PEAK_RISK_MIN_PCT", 35)
 PEAK_RISK_MAX_PCT = _env_float("PEAK_RISK_MAX_PCT", 40)
 OFFPEAK_RISK_PCT = _env_float("OFFPEAK_RISK_PCT", 5)
-MAX_TOTAL_RISK_PCT = _env_float("MAX_TOTAL_RISK_PCT", 100)  # cap on summed open risk across all positions
 MIN_STRATEGY_WIN_RATE = _env_float("MIN_STRATEGY_WIN_RATE", 90)
 
 # Login details come only from Railway variables. No defaults live in the code.
@@ -271,7 +270,7 @@ def is_peak_hours():
 
 
 def current_risk_pct(win_rate=None):
-    """Percent of equity risked per trade: 5% outside peak; 35-40% inside peak (scaled by strategy win rate)."""
+    """Target risk for one new trade: 5% outside peak; 35-40% inside peak (scaled by win rate). Always limited by total_risk_cap_pct()."""
     if not is_peak_hours():
         return OFFPEAK_RISK_PCT
     if win_rate is None:
@@ -279,6 +278,11 @@ def current_risk_pct(win_rate=None):
     span = max(0.0, 100.0 - MIN_STRATEGY_WIN_RATE) or 1.0
     frac = min(1.0, max(0.0, (float(win_rate) - MIN_STRATEGY_WIN_RATE) / span))
     return round(PEAK_RISK_MIN_PCT + frac * (PEAK_RISK_MAX_PCT - PEAK_RISK_MIN_PCT), 2)
+
+
+def total_risk_cap_pct():
+    """Maximum summed risk of ALL open EA trades: 40% in peak hours, 5% outside them."""
+    return PEAK_RISK_MAX_PCT if is_peak_hours() else OFFPEAK_RISK_PCT
 
 
 def _loss_per_lot(sym_info, entry, sl):
@@ -365,12 +369,19 @@ def send_headway_mt5_trade(mt5, broker_symbol, action, sl, tp, comment="Railway 
         volume = max(0.01, float(sym_info.volume_min))
         sizing = None
         if risk_pct is not None:
+            acct = mt5.account_info()
+            equity = float(acct.equity) if acct else 0.0
+            remaining = total_risk_cap_pct() - open_risk_pct(mt5, equity)
+            risk_pct = min(float(risk_pct), remaining)
+            if risk_pct < 0.5:
+                log_event("WARN", "RISK_CAP", f"{broker_symbol} trade skipped: open trades already use the {total_risk_cap_pct()}% total risk cap")
+                return {"success": False, "error": "total open risk cap reached"}
             vol, sizing = calc_volume_for_risk(mt5, sym_info, order_type, price, sl, float(risk_pct))
             if vol is None:
                 log_event("WARN", "RISK_SIZING", f"{broker_symbol} trade skipped: {sizing}")
                 return {"success": False, "error": f"risk sizing refused: {sizing}"}
-            if sizing["open_risk_pct"] + sizing["risk_pct_actual"] > MAX_TOTAL_RISK_PCT:
-                log_event("WARN", "RISK_CAP", f"{broker_symbol} trade skipped: open risk {sizing['open_risk_pct']}% + new {sizing['risk_pct_actual']}% exceeds cap {MAX_TOTAL_RISK_PCT}%")
+            if sizing["open_risk_pct"] + sizing["risk_pct_actual"] > total_risk_cap_pct() + 0.5:
+                log_event("WARN", "RISK_CAP", f"{broker_symbol} trade skipped: open risk {sizing['open_risk_pct']}% + new {sizing['risk_pct_actual']}% exceeds cap {total_risk_cap_pct()}%")
                 return {"success": False, "error": "total open risk cap reached"}
             volume = vol
             log_event("INFO", "RISK_SIZING", f"{broker_symbol} sized {volume} lots", sizing)
@@ -1140,6 +1151,7 @@ def status():
         "market_open": is_market_open(),
         "peak_hours": is_peak_hours(),
         "risk_pct_now": current_risk_pct(),
+        "total_open_risk_cap_pct": total_risk_cap_pct(),
         "missing_env": MISSING_ENV,
         "utc_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         "last_5m_scan": state.get("last_5m_scan"),
