@@ -521,15 +521,15 @@ CANDIDATE_PATTERNS = [
 
 
 def fetch_m5_history_with_fallback(mt5, broker_symbol, bar_counts=(7000, 6000, 3000, 2000)):
-    """Tries fetching M5 history starting at 7000 bars, falling back to 6000, 3000, then 2000."""
+    """Tries fetching M5 history starting at 7000 M30 bars, falling back to 6000, 3000, then 2000."""
     for count in bar_counts:
         try:
-            rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M5, 0, count)
+            rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M30, 0, count)
             if rates is not None and len(rates) >= 100:
                 log_event(
                     "INFO",
                     "HISTORY_BARS",
-                    f"{broker_symbol} loaded {len(rates)} M5 bars (requested {count})",
+                    f"{broker_symbol} loaded {len(rates)} M30 bars (requested {count})",
                     {"bars_loaded": len(rates), "requested": count}
                 )
                 return rates, count
@@ -586,7 +586,7 @@ def check_candidate_pattern_signal(rates, pattern_cfg):
 def run_5min_discovery_and_shadow_test(mt5, state):
     """
     Runs every 5 minutes WITHOUT placing live trades:
-    1. Scans M5 candle history (7000 -> 6000 -> 3000 -> 2000 fallback) for 1:10 and 1:50 RR patterns.
+    1. Scans M30 candle history (7000 -> 6000 -> 3000 -> 2000 fallback) for 1:10 and 1:50 RR patterns.
     2. Tracks shadow predictions over 14 days.
     3. Promotes patterns with >= 90% accuracy after >= 14 days (minimum 10 resolved trades).
     """
@@ -871,7 +871,7 @@ def background_scan_and_trade():
                         log_event("INFO", "EXECUTION", f"{broker_symbol} SMC execution result", res)
                         continue
 
-                m5_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M5, 0, 60)
+                m5_rates = mt5.copy_rates_from_pos(broker_symbol, mt5.TIMEFRAME_M30, 0, 60)  # M30, same timeframe the strategies are validated on
                 for pat in CANDIDATE_PATTERNS:
                     pat_key = f"{pat['id']}_{broker_symbol}"
                     strat_meta = state["discovered_strategies"].get(pat_key, {})
